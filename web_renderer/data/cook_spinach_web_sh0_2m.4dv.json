@@ -1,0 +1,31 @@
+{
+  "format": "4dv_4dgs_ply",
+  "time_attribute": "t",
+  "source_fps": 30.0,
+  "frame_count": 300,
+  "clip_seconds": 9.966666666666667,
+  "num_splats": 1844948,
+  "sh_degree": 0,
+  "includes_normals": false,
+  "duration_clamp_min_normalized": 0.02,
+  "t_seconds_range": [
+    -7.589106559753418,
+    18.875574111938477
+  ],
+  "sigma_seconds_percentiles": {
+    "p1": 0.1993333447776571,
+    "p25": 0.1993333447776571,
+    "p50": 0.22786484863083806,
+    "p75": 0.3918442963364523,
+    "p99": 1.7332174878873579
+  },
+  "file_size_bytes": 140216841,
+  "decimated_from": 14999988,
+  "sh_truncated_from": 3,
+  "view": {
+    "eye": [3.7264, -0.1628, -0.1193],
+    "target": [-1.7526, 0.0849, -0.0909],
+    "up": [0, 0, 1],
+    "source": "mean of the 21 COLMAP training cameras; target is the opacity-weighted centroid projected onto the rig axis"
+  }
+}

@@ -1,0 +1,7 @@
+/build/
+/artifacts/
+/dist/
+.DS_Store
+*.user
+/web_renderer/data/*.ply
+/web_renderer/data/cook_spinach_full_sh3_opt.4dv.json

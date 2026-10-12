@@ -1,0 +1,10 @@
+version = 1
+name = "SplatLight"
+
+[setup]
+script = ""
+
+[[actions]]
+name = "启动 SplatLight"
+icon = "run"
+command = "bash './启动 SplatLight.command'"

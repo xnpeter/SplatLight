@@ -1,0 +1,1863 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>4DGS Viewer — 4DV-compatible 4D Gaussian PLY</title>
+<style>
+  :root {
+    --bg: #0b0c0e;
+    --panel: #15171b;
+    --panel-2: #1c1f24;
+    --stroke: #2a2e35;
+    --text: #e6e8ea;
+    --text-dim: #9aa1aa;
+    --text-faint: #6b7280;
+    --accent: #5b9dff;
+    --warn: #e0a33e;
+    --err: #e05c5c;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: var(--bg); color: var(--text);
+    font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+          "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    overflow: hidden;
+  }
+  #canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
+  /* ---------- side panel ---------- */
+  #panel {
+    position: fixed; top: 12px; left: 12px; width: 296px;
+    max-height: calc(100vh - 24px); overflow-y: auto;
+    background: rgba(21,23,27,0.92); backdrop-filter: blur(12px);
+    border: 1px solid var(--stroke); border-radius: 8px;
+    padding: 14px; z-index: 10;
+  }
+  #panel.collapsed > *:not(.head) { display: none; }
+  .head {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 12px;
+  }
+  .head h1 { font-size: 13px; font-weight: 600; margin: 0; letter-spacing: .01em; }
+  .head button {
+    background: none; border: none; color: var(--text-dim); cursor: pointer;
+    font-size: 15px; line-height: 1; padding: 2px 4px;
+  }
+  .sec { margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--stroke); }
+  .sec:last-child { border-bottom: none; margin-bottom: 0; padding-bottom: 0; }
+  .sec > label.t {
+    display: block; font-size: 10px; text-transform: uppercase;
+    letter-spacing: .07em; color: var(--text-faint); margin-bottom: 8px;
+  }
+  .row { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
+  .row:last-child { margin-bottom: 0; }
+  .row > span.k { color: var(--text-dim); flex: 0 0 82px; font-size: 12px; }
+  .row > span.v { margin-left: auto; font-variant-numeric: tabular-nums; font-size: 12px; }
+  input[type=range] { flex: 1; accent-color: var(--accent); min-width: 0; }
+  select, button.b {
+    background: var(--panel-2); color: var(--text);
+    border: 1px solid var(--stroke); border-radius: 5px;
+    padding: 5px 8px; font-size: 12px; font-family: inherit; cursor: pointer;
+  }
+  button.b:hover { border-color: #3a3f47; }
+  button.b:active { background: #23262c; }
+  button.b.primary { background: var(--accent); border-color: var(--accent); color: #07101f; font-weight: 600; }
+  .stats { font-variant-numeric: tabular-nums; }
+  .stats .row > span.k { flex: 0 0 96px; }
+  .note { color: var(--text-faint); font-size: 11px; line-height: 1.45; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--text-dim); }
+
+  /* ---------- transport ---------- */
+  #transport {
+    position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%);
+    width: min(720px, calc(100vw - 24px));
+    background: rgba(21,23,27,0.92); backdrop-filter: blur(12px);
+    border: 1px solid var(--stroke); border-radius: 8px;
+    padding: 10px 14px; z-index: 10;
+    display: flex; align-items: center; gap: 12px;
+  }
+  #play { width: 34px; height: 34px; flex: 0 0 34px; font-size: 13px; }
+  #scrub { flex: 1; min-width: 0; }
+  #tlabel { font-variant-numeric: tabular-nums; color: var(--text-dim); flex: 0 0 auto; font-size: 12px; }
+
+  /* ---------- overlays ---------- */
+  #drop {
+    position: fixed; inset: 0; z-index: 50; display: none;
+    align-items: center; justify-content: center;
+    background: rgba(11,12,14,0.85); border: 2px dashed var(--accent);
+  }
+  #drop.on { display: flex; }
+  #drop div { font-size: 15px; color: var(--accent); }
+  #splash {
+    position: fixed; inset: 0; z-index: 40;
+    display: flex; align-items: center; justify-content: center; flex-direction: column;
+    gap: 16px; background: var(--bg); text-align: center; padding: 24px;
+  }
+  #splash.hide { display: none; }
+  #splash h2 { margin: 0; font-size: 17px; font-weight: 600; }
+  #splash p { margin: 0; color: var(--text-dim); max-width: 460px; }
+  #bar { width: min(420px, 80vw); height: 3px; background: var(--panel-2); border-radius: 2px; overflow: hidden; }
+  #bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .12s linear; }
+  #msg { color: var(--text-dim); font-variant-numeric: tabular-nums; min-height: 1.5em; }
+  #msg.err { color: var(--err); }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+
+<div id="panel">
+  <div class="head">
+    <h1>4DGS Viewer</h1>
+    <button id="collapse" title="折叠">−</button>
+  </div>
+
+  <div class="sec stats">
+    <label class="t">场景</label>
+    <div class="row"><span class="k">文件</span><span class="v" id="s-file">—</span></div>
+    <div class="row"><span class="k">高斯总数</span><span class="v" id="s-total">—</span></div>
+    <div class="row"><span class="k">本帧有效</span><span class="v" id="s-active">—</span></div>
+    <div class="row"><span class="k">时长 / 帧率</span><span class="v" id="s-clip">—</span></div>
+    <div class="row"><span class="k">SH 阶数</span><span class="v" id="s-sh">—</span></div>
+  </div>
+
+  <div class="sec stats">
+    <label class="t">性能</label>
+    <div class="row"><span class="k">帧率</span><span class="v" id="s-fps">—</span></div>
+    <div class="row"><span class="k">剔除+排序</span><span class="v" id="s-sort">—</span></div>
+    <div class="row"><span class="k">绘制</span><span class="v" id="s-draw">—</span></div>
+  </div>
+
+  <div class="sec">
+    <label class="t">渲染</label>
+    <div class="row">
+      <span class="k">剔除阈值</span>
+      <input type="range" id="c-cull" min="0.002" max="0.2" step="0.002" value="0.02">
+      <span class="v" id="v-cull">0.020</span>
+    </div>
+    <div class="row">
+      <span class="k">屏幕上限</span>
+      <input type="range" id="c-maxrad" min="1" max="50" step="0.5" value="6">
+      <span class="v" id="v-maxrad">6.0%</span>
+    </div>
+    <div class="row">
+      <span class="k">巨点剔除</span>
+      <input type="range" id="c-maxsize" min="90" max="100" step="0.1" value="100">
+      <span class="v" id="v-maxsize">100%</span>
+    </div>
+    <div class="row">
+      <span class="k">点尺寸</span>
+      <input type="range" id="c-size" min="0.3" max="2.0" step="0.05" value="1.0">
+      <span class="v" id="v-size">1.00</span>
+    </div>
+    <div class="row">
+      <span class="k">曝光</span>
+      <input type="range" id="c-exp" min="0.3" max="3.0" step="0.05" value="1.0">
+      <span class="v" id="v-exp">1.00</span>
+    </div>
+    <div class="row">
+      <span class="k">球谐</span>
+      <input type="range" id="c-sh" min="0" max="0" step="1" value="0" disabled>
+      <span class="v" id="v-sh">0</span>
+    </div>
+    <div class="row">
+      <span class="k">上方向</span>
+      <select id="c-up">
+        <option value="1,0,0">+X</option>
+        <option value="-1,0,0">−X</option>
+        <option value="0,1,0">+Y</option>
+        <option value="0,-1,0" selected>−Y</option>
+        <option value="0,0,1">+Z</option>
+        <option value="0,0,-1">−Z</option>
+      </select>
+    </div>
+    <div class="row">
+      <span class="k">背景</span>
+      <select id="c-bg">
+        <option value="0.04,0.045,0.05" selected>深灰</option>
+        <option value="0,0,0">纯黑</option>
+        <option value="0.5,0.5,0.5">中灰</option>
+        <option value="1,1,1">纯白</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="sec">
+    <label class="t">播放</label>
+    <div class="row">
+      <span class="k">速度</span>
+      <input type="range" id="c-speed" min="0.1" max="2" step="0.05" value="1">
+      <span class="v" id="v-speed">1.00×</span>
+    </div>
+    <div class="row" style="gap:6px">
+      <button class="b" id="b-reset" style="flex:1">重置视角</button>
+      <button class="b" id="b-open" style="flex:1">打开文件</button>
+    </div>
+  </div>
+
+  <div class="sec">
+    <label class="t">操作</label>
+    <div class="note">
+      左键拖拽 = 旋转 · 右键/Shift 拖拽 = 平移 · 滚轮 = 缩放 · 空格 = 播放/暂停 ·
+      <code>←</code>/<code>→</code> = 逐帧
+    </div>
+  </div>
+</div>
+
+<div id="transport">
+  <button class="b primary" id="play">▶</button>
+  <input type="range" id="scrub" min="0" max="1000" step="1" value="0">
+  <span id="tlabel">0.00s · 帧 0</span>
+</div>
+
+<div id="drop"><div>松手载入 4D PLY</div></div>
+
+<div id="splash">
+  <h2>4DGS Viewer</h2>
+  <p id="msg">正在载入…</p>
+  <div id="bar"><i></i></div>
+  <p class="note">支持把 <code>.ply</code> 拖进窗口,或用 <code>?url=</code> 指定路径。
+  需要 4DV 兼容的单文件 4D 高斯 PLY(含 <code>t</code> / <code>t_scale</code> / <code>motion_0..2</code>)。
+  「球谐」滑条决定画到几阶。地址栏加 <code>?sh=0</code>、<code>?sh=1</code> 或 <code>?sh=2</code> 可在载入时少占内存。</p>
+</div>
+
+<input type="file" id="file" accept=".ply" style="display:none">
+
+<script>
+"use strict";
+
+/* ===========================================================================
+   4DV-compatible 4D Gaussian Splatting viewer (WebGL2)
+
+   Evaluates, per frame, at T seconds:
+       p(T)     = xyz + motion * (T - t)
+       alpha(T) = sigmoid(opacity) * exp(-0.5 * ((T - t) / exp(t_scale))^2)
+
+   Static per-splat data lives in float textures; the CPU only culls by time,
+   computes view depth for the survivors and sorts them back-to-front. Because
+   a FreeTimeGS clip has only 5-20% of its splats alive at any instant, that
+   per-frame CPU pass stays small even for a couple of million splats.
+
+   Spherical harmonics follow the original 3DGS evaluation (world-space
+   direction from the camera to the splat, coefficients in INRIA order).
+   Degree 0 stays on the 8-bit colour texture. Degrees 1–3 are float16 layers
+   of a 2D array texture, one layer per coefficient, RGB in rgb.
+   =========================================================================== */
+
+const SH_C0 = 0.28209479177387814;   // Y_0, converts the DC coefficient to RGB
+const TEXW = 2048;                   // texture width; height grows with count
+const CUT = 3.0;                     // quad half-extent, in sigmas
+const DEG2RAD = Math.PI / 180;
+
+/* ---------------------------------------------------------------- shaders */
+
+const VERT = `#version 300 es
+precision highp float;
+precision highp int;
+
+uniform highp sampler2D uPosT;      // xyz, t(seconds)
+uniform highp sampler2D uMotion;    // motion xyz, t_scale(log)
+uniform highp sampler2D uScaleOp;   // scale xyz(log), opacity(logit)
+uniform highp sampler2D uQuat;      // w, x, y, z
+uniform sampler2D uColor;           // rgb8, already 0.5 + C0 * f_dc
+uniform highp sampler2DArray uSH;   // layer k = SH coefficient k, rgb
+uniform vec3 uCamPos;
+uniform int uShDegree;
+
+uniform mat4 uView;
+uniform mat4 uProj;
+uniform vec2 uFocal;                // fx, fy in pixels
+uniform vec2 uViewport;             // width, height in pixels
+uniform float uTime;                // T, seconds
+uniform float uSizeScale;
+uniform float uAlphaMin;
+uniform float uExposure;
+uniform float uMaxRadiusPx;         // reject splats whose footprint swamps the frame
+uniform int uTexW;
+
+in uint aIndex;
+
+out vec4 vColor;
+out vec2 vLocal;
+
+const float SH_C0 = 0.28209479177387814;
+const float SH_C1 = 0.4886025119029199;
+const float SH_C20 = 1.0925484305920792;
+const float SH_C21 = -1.0925484305920792;
+const float SH_C22 = 0.31539156525252005;
+const float SH_C23 = -1.0925484305920792;
+const float SH_C24 = 0.5462742152960396;
+const float SH_C30 = -0.5900435899266435;
+const float SH_C31 = 2.890611442640554;
+const float SH_C32 = -0.4570457994644658;
+const float SH_C33 = 0.3731763325901154;
+const float SH_C34 = -0.4570457994644658;
+const float SH_C35 = 1.445305721320277;
+const float SH_C36 = -0.5900435899266435;
+
+vec3 shCoeff(ivec2 uv, int k) {
+  return texelFetch(uSH, ivec3(uv, k), 0).rgb;
+}
+
+// Same evaluation as the original 3DGS CUDA rasterizer. dir is normalize(p - cam).
+vec3 evalSH(ivec2 uv, vec3 dir) {
+  float x = dir.x, y = dir.y, z = dir.z;
+  vec3 c = SH_C0 * shCoeff(uv, 0);
+  if (uShDegree >= 1) {
+    vec3 sh1 = shCoeff(uv, 1);
+    vec3 sh2 = shCoeff(uv, 2);
+    vec3 sh3 = shCoeff(uv, 3);
+    c += SH_C1 * (-y * sh1 + z * sh2 - x * sh3);
+  }
+  if (uShDegree >= 2) {
+    float xx = x * x, yy = y * y, zz = z * z;
+    float xy = x * y, yz = y * z, xz = x * z;
+    c += SH_C20 * xy * shCoeff(uv, 4);
+    c += SH_C21 * yz * shCoeff(uv, 5);
+    c += SH_C22 * (2.0 * zz - xx - yy) * shCoeff(uv, 6);
+    c += SH_C23 * xz * shCoeff(uv, 7);
+    c += SH_C24 * (xx - yy) * shCoeff(uv, 8);
+  }
+  if (uShDegree >= 3) {
+    float xx = x * x, yy = y * y, zz = z * z;
+    float xy = x * y;
+    c += SH_C30 * (y * (3.0 * xx - yy)) * shCoeff(uv, 9);
+    c += SH_C31 * (xy * z) * shCoeff(uv, 10);
+    c += SH_C32 * (y * (4.0 * zz - xx - yy)) * shCoeff(uv, 11);
+    c += SH_C33 * (z * (2.0 * zz - 3.0 * xx - 3.0 * yy)) * shCoeff(uv, 12);
+    c += SH_C34 * (x * (4.0 * zz - xx - yy)) * shCoeff(uv, 13);
+    c += SH_C35 * (z * (xx - yy)) * shCoeff(uv, 14);
+    c += SH_C36 * (x * (xx - 3.0 * yy)) * shCoeff(uv, 15);
+  }
+  return max(c + 0.5, vec3(0.0));
+}
+
+mat3 quatToMat(vec4 q) {
+  // q is (w, x, y, z)
+  float w = q.x, x = q.y, y = q.z, z = q.w;
+  return mat3(
+    1.0 - 2.0*(y*y + z*z),  2.0*(x*y + w*z),        2.0*(x*z - w*y),
+    2.0*(x*y - w*z),        1.0 - 2.0*(x*x + z*z),  2.0*(y*z + w*x),
+    2.0*(x*z + w*y),        2.0*(y*z - w*x),        1.0 - 2.0*(x*x + y*y)
+  );
+}
+
+void main() {
+  int i = int(aIndex);
+  ivec2 uv = ivec2(i % uTexW, i / uTexW);
+
+  vec4 pt = texelFetch(uPosT,    uv, 0);
+  vec4 mt = texelFetch(uMotion,  uv, 0);
+  vec4 so = texelFetch(uScaleOp, uv, 0);
+
+  // ---- the 4D model -------------------------------------------------------
+  float dt    = uTime - pt.w;
+  vec3  p     = pt.xyz + mt.xyz * dt;
+  float sigma = exp(mt.w);
+  float peak  = 1.0 / (1.0 + exp(-so.w));
+  float u     = dt / sigma;
+  float alpha = peak * exp(-0.5 * u * u);
+
+  if (alpha < uAlphaMin) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+
+  vec4 pView = uView * vec4(p, 1.0);
+  if (pView.z > -0.05) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+
+  // ---- 3D covariance ------------------------------------------------------
+  vec3 s = exp(so.xyz) * uSizeScale;
+  mat3 R = quatToMat(normalize(texelFetch(uQuat, uv, 0)));
+  mat3 M = R * mat3(s.x, 0.0, 0.0,  0.0, s.y, 0.0,  0.0, 0.0, s.z);
+  mat3 Sigma = M * transpose(M);
+
+  // ---- project to a 2D covariance (EWA) -----------------------------------
+  float z  = pView.z;
+  float z2 = z * z;
+  mat3 J = mat3(
+    uFocal.x / z, 0.0, 0.0,
+    0.0, uFocal.y / z, 0.0,
+    -uFocal.x * pView.x / z2, -uFocal.y * pView.y / z2, 0.0
+  );
+  mat3 T3  = J * mat3(uView);
+  mat3 cov = T3 * Sigma * transpose(T3);
+
+  float a = cov[0][0] + 0.3;   // dilation keeps sub-pixel splats visible
+  float b = cov[0][1];
+  float c = cov[1][1] + 0.3;
+
+  // ---- eigen-decompose the 2x2 -------------------------------------------
+  float mid = 0.5 * (a + c);
+  float det = a * c - b * b;
+  float rad = sqrt(max(mid * mid - det, 0.0));
+  float l1  = mid + rad;
+  float l2  = mid - rad;
+  if (l1 < 0.02) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+
+  // A splat that lands a few centimetres from the eye projects to thousands of
+  // pixels and, being the nearest thing in the frame, is composited last over
+  // everything else. Culling on projected extent removes exactly those without
+  // touching legitimate large background splats seen from far away.
+  if (l1 > uMaxRadiusPx * uMaxRadiusPx) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+
+  vec2 e1 = (abs(b) > 1e-12) ? normalize(vec2(b, l1 - a)) : vec2(1.0, 0.0);
+  vec2 e2 = vec2(-e1.y, e1.x);
+  vec2 axis1 = e1 * sqrt(l1);                 // one sigma, in pixels
+  vec2 axis2 = e2 * sqrt(max(l2, 0.0));
+
+  // ---- expand to a screen-space quad -------------------------------------
+  vec2 corner = vec2((gl_VertexID & 1) == 0 ? -CUT_ : CUT_,
+                     (gl_VertexID & 2) == 0 ? -CUT_ : CUT_);
+  vec2 offsetPx = corner.x * axis1 + corner.y * axis2;
+
+  vec4 clip = uProj * pView;
+  vec2 ndc  = clip.xy / clip.w + offsetPx * 2.0 / uViewport;
+
+  gl_Position = vec4(ndc, clip.z / clip.w, 1.0);
+  vLocal = corner;
+
+  vec3 rgb = texelFetch(uColor, uv, 0).rgb;
+  if (uShDegree > 0) {
+    vec3 dir = p - uCamPos;
+    float dl = length(dir);
+    rgb = evalSH(uv, dl > 1e-8 ? dir / dl : vec3(0.0, 0.0, 1.0));
+  }
+  vColor = vec4(rgb * uExposure, alpha);
+}
+`.replace(/CUT_/g, CUT.toFixed(1));
+
+const FRAG = `#version 300 es
+precision highp float;
+
+in vec4 vColor;
+in vec2 vLocal;
+out vec4 fragColor;
+
+void main() {
+  float r2 = dot(vLocal, vLocal);
+  if (r2 > ${(CUT * CUT).toFixed(1)}) discard;
+  float a = vColor.a * exp(-0.5 * r2);
+  if (a < 0.00196) discard;                 // below half of an 8-bit step
+  fragColor = vec4(vColor.rgb * a, a);      // premultiplied
+}
+`;
+
+/* ------------------------------------------------------------------- maths */
+
+function mat4Identity() {
+  return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+}
+
+function mat4Perspective(fovy, aspect, near, far) {
+  const f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
+  return new Float32Array([
+    f / aspect, 0, 0, 0,
+    0, f, 0, 0,
+    0, 0, (far + near) * nf, -1,
+    0, 0, 2 * far * near * nf, 0,
+  ]);
+}
+
+function mat4LookAt(eye, center, up) {
+  let zx = eye[0]-center[0], zy = eye[1]-center[1], zz = eye[2]-center[2];
+  let zl = Math.hypot(zx, zy, zz) || 1;
+  zx /= zl; zy /= zl; zz /= zl;
+  let xx = up[1]*zz - up[2]*zy, xy = up[2]*zx - up[0]*zz, xz = up[0]*zy - up[1]*zx;
+  let xl = Math.hypot(xx, xy, xz);
+  if (xl < 1e-8) {                                  // up parallel to view dir
+    const alt = Math.abs(zy) < 0.9 ? [0,1,0] : [1,0,0];
+    xx = alt[1]*zz - alt[2]*zy; xy = alt[2]*zx - alt[0]*zz; xz = alt[0]*zy - alt[1]*zx;
+    xl = Math.hypot(xx, xy, xz) || 1;
+  }
+  xx /= xl; xy /= xl; xz /= xl;
+  const yx = zy*xz - zz*xy, yy = zz*xx - zx*xz, yz = zx*xy - zy*xx;
+  return new Float32Array([
+    xx, yx, zx, 0,
+    xy, yy, zy, 0,
+    xz, yz, zz, 0,
+    -(xx*eye[0] + xy*eye[1] + xz*eye[2]),
+    -(yx*eye[0] + yy*eye[1] + yz*eye[2]),
+    -(zx*eye[0] + zy*eye[1] + zz*eye[2]),
+    1,
+  ]);
+}
+
+/* --------------------------------------------------------------- PLY parse */
+
+const _f32bits = new Float32Array(1);
+const _u32bits = new Uint32Array(_f32bits.buffer);
+function f16(v) {
+  _f32bits[0] = v;
+  const x = _u32bits[0];
+  const sign = (x >>> 16) & 0x8000;
+  const exp = (x >>> 23) & 0xff;
+  let mant = x & 0x7fffff;
+  if (exp === 255) return (sign | (mant ? 0x7e00 : 0x7c00)) & 0xffff;
+  const e = exp - 112;
+  if (e >= 31) return (sign | 0x7c00) & 0xffff;
+  if (e <= 0) {
+    if (e < -10) return sign;
+    mant |= 0x800000;
+    const shift = 14 - e;
+    let half = mant >> shift;
+    const rem = mant & ((1 << shift) - 1);
+    const halfway = 1 << (shift - 1);
+    if (rem > halfway || (rem === halfway && (half & 1))) half++;
+    return (sign | half) & 0xffff;
+  }
+  let half = sign | (e << 10) | (mant >> 13);
+  const rem = mant & 0x1fff;
+  if (rem > 0x1000 || (rem === 0x1000 && (half & 1))) half++;
+  return half & 0xffff;
+}
+
+const HOST_LE = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+const XY_SHIFT = Math.round(Math.log2(TEXW));
+const XY_MASK = TEXW - 1;
+
+function findAscii(buf, s, from = 0) {
+  const n = s.length;
+  outer: for (let i = from; i + n <= buf.length; i++) {
+    for (let j = 0; j < n; j++) if (buf[i + j] !== s.charCodeAt(j)) continue outer;
+    return i;
+  }
+  return -1;
+}
+
+function concatBytes(a, b) {
+  if (!a.length) return b;
+  if (!b.length) return a;
+  const o = new Uint8Array(a.length + b.length);
+  o.set(a, 0); o.set(b, a.length);
+  return o;
+}
+
+function mustAlloc(Ctor, n, what) {
+  try { return new Ctor(n); }
+  catch (e) {
+    const gb = n * Ctor.BYTES_PER_ELEMENT / 1e9;
+    throw new Error(`内存不足，无法分配${what}（${gb.toFixed(2)} GB）`);
+  }
+}
+
+function tryAlloc(Ctor, n) {
+  try { return new Ctor(n); }
+  catch (e) { return null; }
+}
+
+function shCapFromQuery() {
+  const q = new URLSearchParams(location.search).get("sh");
+  if (q == null || q === "") return 3;
+  const n = parseInt(q, 10);
+  return Number.isFinite(n) ? Math.max(0, Math.min(3, n)) : 3;
+}
+
+function yieldFrame() {
+  return new Promise((r) => setTimeout(r, 0));
+}
+
+let halfFloatOK = null;
+function halfFloatTextures() {
+  if (halfFloatOK != null) return halfFloatOK;
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  while (gl.getError()) {}
+  gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA16F, 1, 1, 1, 0, gl.RGBA, gl.HALF_FLOAT, new Uint16Array(4));
+  halfFloatOK = gl.getError() === gl.NO_ERROR;
+  gl.deleteTexture(tex);
+  return halfFloatOK;
+}
+
+/* Time layout written by FreeTimeGsVanilla's export_4dv_ply.py. Splats are
+   stored level by level; inside a level they are grouped by the frame their
+   visible interval starts in. `start[k*(B+1)+b]` is the first splat of level k,
+   start bucket b. Returns null when the comments are absent or inconsistent. */
+function parseLayout(lay, count) {
+  if (lay.kind !== "time_levels_v1" || !lay.widths || !(lay.refAlpha > 0)) return null;
+  const L = lay.widths.length, B = lay.frames;
+  if (!B || lay.counts.length !== L) return null;
+  const start = new Uint32Array(L * (B + 1));
+  let base = 0;
+  for (let k = 0; k < L; k++) {
+    const c = lay.counts[k];
+    if (!c || c.length !== B) return null;
+    start[k * (B + 1)] = base;
+    for (let b = 0; b < B; b++) {
+      base += c[b];
+      start[k * (B + 1) + b + 1] = base;
+    }
+  }
+  if (base !== count) return null;
+  return { refAlpha: lay.refAlpha, widths: Float64Array.from(lay.widths), buckets: B, start };
+}
+
+/* Streams the PLY so a multi-gigabyte file is never held as one ArrayBuffer.
+   Spherical harmonics are packed straight into the texture layout (float16
+   when the GPU accepts RGBA16F) and higher bands are dropped if the allocation
+   does not fit. */
+async function parsePlyStream(stream, onProgress) {
+  const reader = stream.getReader();
+  let pending = new Uint8Array(0);
+  const pull = async () => {
+    const { done, value } = await reader.read();
+    if (done) return false;
+    pending = concatBytes(pending, value);
+    return true;
+  };
+
+  try {
+    onProgress(0, "正在读取文件头…");
+    let headerEnd = -1;
+    while (headerEnd < 0) {
+      const marker = findAscii(pending, "end_header");
+      if (marker >= 0) {
+        const nl = pending.indexOf(10, marker);
+        if (nl >= 0) headerEnd = nl + 1;
+      }
+      if (headerEnd >= 0) break;
+      if (pending.length > 1024 * 1024) throw new Error("PLY 文件头超过 1 MB");
+      if (!await pull()) throw new Error("文件在文件头结束前截断");
+    }
+
+    const headerText = new TextDecoder("ascii").decode(pending.subarray(0, headerEnd));
+    pending = pending.subarray(headerEnd).slice();
+
+    const lines = headerText.split(/\r?\n/);
+    if (!lines[0].startsWith("ply")) throw new Error("不是 PLY 文件");
+
+    let count = 0, littleEndian = true, sawFormat = false, inVertex = false;
+    const props = [];
+    const comments = [];
+    for (const raw of lines.slice(1)) {
+      const tok = raw.trim().split(/\s+/);
+      switch (tok[0]) {
+        case "format":
+          sawFormat = true;
+          if (tok[1] === "binary_big_endian") littleEndian = false;
+          else if (tok[1] !== "binary_little_endian")
+            throw new Error(`本渲染器只支持二进制 PLY,该文件是 ${tok[1]}`);
+          break;
+        case "comment": comments.push(tok.slice(1).join(" ")); break;
+        case "element":
+          inVertex = tok[1] === "vertex";
+          if (inVertex) count = parseInt(tok[2], 10);
+          break;
+        case "property":
+          if (inVertex && tok[1] !== "list") props.push({ name: tok[3] ?? tok[2], type: tok[1] });
+          break;
+      }
+    }
+    if (!sawFormat) throw new Error("PLY 缺少 format 行");
+    if (!count) throw new Error("PLY 顶点数为 0");
+    if (!props.every((p) => p.type === "float" || p.type === "float32"))
+      throw new Error("本渲染器只支持 float 属性的二进制 PLY");
+
+    let stride = 0;
+    for (const p of props) { p.offset = stride; stride += 4; }
+    const nFloats = stride >> 2;
+    const off = {};
+    for (const p of props) off[p.name] = p.offset >> 2;
+    const need = (n) => {
+      if (off[n] == null) throw new Error(`PLY 缺少必需属性 '${n}'`);
+      return off[n];
+    };
+    const oX = need("x"), oY = need("y"), oZ = need("z");
+    const oDC0 = need("f_dc_0"), oDC1 = need("f_dc_1"), oDC2 = need("f_dc_2");
+    const oOp = need("opacity");
+    const oS0 = need("scale_0"), oS1 = need("scale_1"), oS2 = need("scale_2");
+    const oR0 = need("rot_0"), oR1 = need("rot_1"), oR2 = need("rot_2"), oR3 = need("rot_3");
+    const oT = off.t != null ? off.t : off.ttt;
+    if (oT == null) throw new Error("PLY 缺少时间属性 't'(或 Blender 命名 'ttt')——这不是 4D 文件");
+    const oTS = need("t_scale");
+    const oM0 = need("motion_0"), oM1 = need("motion_1"), oM2 = need("motion_2");
+
+    const nRest = props.filter((p) => p.name.startsWith("f_rest_")).length;
+    const meta = { fps: 30, frameCount: null, clipSeconds: null, shDegree: 0, layout: null };
+    const lay = { kind: null, refAlpha: null, frames: 0, widths: null, counts: [] };
+    for (const c of comments) {
+      const m = c.trim().split(/\s+/);
+      if (m[0] === "source_fps")   meta.fps = parseFloat(m[1]);
+      if (m[0] === "frame_count")  meta.frameCount = parseInt(m[1], 10);
+      if (m[0] === "clip_seconds") meta.clipSeconds = parseFloat(m[1]);
+      if (m[0] === "layout")           lay.kind = m[1];
+      if (m[0] === "layout_ref_alpha") lay.refAlpha = parseFloat(m[1]);
+      if (m[0] === "layout_frames")    lay.frames = parseInt(m[1], 10);
+      if (m[0] === "layout_widths")    lay.widths = m.slice(1).map(Number);
+      if (m[0] === "layout_counts")    lay.counts[parseInt(m[1], 10)] = m.slice(2).map(Number);
+    }
+    meta.layout = parseLayout(lay, count);
+    let restBase = -1, restPerChannel = 0;
+    if (nRest) {
+      if (nRest % 3 !== 0) throw new Error(`f_rest 数量 ${nRest} 不是 3 的倍数`);
+      restPerChannel = nRest / 3;
+      meta.shDegree = Math.round(Math.sqrt(restPerChannel + 1) - 1);
+      for (let i = 0; i < nRest; i++) {
+        const oi = off["f_rest_" + i];
+        if (oi == null) throw new Error(`PLY 缺少 f_rest_${i}`);
+        if (i === 0) restBase = oi;
+        else if (oi !== restBase + i) throw new Error("f_rest 属性不连续");
+      }
+    }
+    const fileDegree = meta.shDegree | 0;
+
+    const texH = Math.ceil(count / TEXW);
+    let shLoaded = Math.min(fileDegree, shCapFromQuery());
+    let shData = null;
+    let shIsHalf = true;
+    onProgress(0, `正在分配 ${count.toLocaleString()} 个高斯的内存…`);
+    await yieldFrame();
+
+    const halfOK = halfFloatTextures();
+    while (shLoaded > 0 && !shData) {
+      const nCoeffTry = (shLoaded + 1) * (shLoaded + 1);
+      const n = texH * TEXW * nCoeffTry * 4;
+      if (halfOK) { shData = tryAlloc(Uint16Array, n); shIsHalf = true; }
+      else        { shData = tryAlloc(Float32Array, n); shIsHalf = false; }
+      if (!shData) shLoaded--;
+    }
+
+    const posT    = mustAlloc(Float32Array, count * 4, "位置");
+    const motion  = mustAlloc(Float32Array, count * 4, "运动");
+    const scaleOp = mustAlloc(Float32Array, count * 4, "缩放");
+    const quat    = mustAlloc(Float32Array, count * 4, "旋转");
+    const color   = mustAlloc(Uint8Array, count * 4, "颜色");
+    const tArr    = mustAlloc(Float32Array, count, "时间");
+    const sig     = mustAlloc(Float32Array, count, "时间尺度");
+    const peak    = mustAlloc(Float32Array, count, "不透明度");
+    const pos3    = mustAlloc(Float32Array, count * 3, "位置副本");
+    const mot3    = mustAlloc(Float32Array, count * 3, "运动副本");
+
+    const nCoeff = shLoaded > 0 ? (shLoaded + 1) * (shLoaded + 1) : 1;
+    const keepRest = nCoeff - 1;
+    const dropped = shLoaded < fileDegree ? `，本次 SH${shLoaded}/${fileDegree}` : "";
+    const storeCh = !shData ? null : (gi, k, ch, v) => {
+      const o = (((k * texH + (gi >> XY_SHIFT)) * TEXW + (gi & XY_MASK)) << 2) + ch;
+      shData[o] = shIsHalf ? f16(v) : v;
+    };
+
+    const needSwap = littleEndian !== HOST_LE;
+    const CHUNK = 32768;
+    let done = 0;
+    while (done < count) {
+      const wantRec = Math.min(CHUNK, count - done);
+      const wantBytes = wantRec * stride;
+      while (pending.length < wantBytes) {
+        if (!await pull()) break;
+      }
+      const have = Math.floor(pending.length / stride);
+      if (!have) throw new Error(`PLY 数据被截断:已解析 ${done.toLocaleString()} / ${count.toLocaleString()}`);
+      const nRec = Math.min(wantRec, have);
+      const nbytes = nRec * stride;
+      const aligned = new Uint8Array(nbytes);
+      aligned.set(pending.subarray(0, nbytes));
+      const rest = pending.length - nbytes;
+      pending = rest ? pending.subarray(nbytes).slice() : new Uint8Array(0);
+
+      const floats = new Float32Array(aligned.buffer);
+      if (needSwap) {
+        const dv = new DataView(aligned.buffer);
+        for (let i = 0; i < floats.length; i++) floats[i] = dv.getFloat32(i * 4, littleEndian);
+      }
+
+      for (let i = 0; i < nRec; i++) {
+        const b = i * nFloats;
+        const gi = done + i;
+        const i4 = gi << 2, i3 = gi * 3;
+        const x = floats[b + oX], y = floats[b + oY], z = floats[b + oZ];
+        const t = floats[b + oT], tsl = floats[b + oTS];
+        const mx = floats[b + oM0], my = floats[b + oM1], mz = floats[b + oM2];
+        const op = floats[b + oOp];
+        posT[i4] = x; posT[i4+1] = y; posT[i4+2] = z; posT[i4+3] = t;
+        motion[i4] = mx; motion[i4+1] = my; motion[i4+2] = mz; motion[i4+3] = tsl;
+        scaleOp[i4] = floats[b + oS0]; scaleOp[i4+1] = floats[b + oS1];
+        scaleOp[i4+2] = floats[b + oS2]; scaleOp[i4+3] = op;
+        quat[i4] = floats[b + oR0]; quat[i4+1] = floats[b + oR1];
+        quat[i4+2] = floats[b + oR2]; quat[i4+3] = floats[b + oR3];
+
+        let r = 0.5 + SH_C0 * floats[b + oDC0];
+        let g = 0.5 + SH_C0 * floats[b + oDC1];
+        let bl = 0.5 + SH_C0 * floats[b + oDC2];
+        color[i4]   = r  < 0 ? 0 : r  > 1 ? 255 : (r  * 255 + 0.5) | 0;
+        color[i4+1] = g  < 0 ? 0 : g  > 1 ? 255 : (g  * 255 + 0.5) | 0;
+        color[i4+2] = bl < 0 ? 0 : bl > 1 ? 255 : (bl * 255 + 0.5) | 0;
+        color[i4+3] = 255;
+
+        tArr[gi] = t;
+        sig[gi] = Math.exp(tsl);
+        peak[gi] = 1 / (1 + Math.exp(-op));
+        pos3[i3] = x; pos3[i3+1] = y; pos3[i3+2] = z;
+        mot3[i3] = mx; mot3[i3+1] = my; mot3[i3+2] = mz;
+
+        if (storeCh) {
+          storeCh(gi, 0, 0, floats[b + oDC0]);
+          storeCh(gi, 0, 1, floats[b + oDC1]);
+          storeCh(gi, 0, 2, floats[b + oDC2]);
+          for (let ch = 0; ch < 3; ch++) {
+            const src = b + restBase + ch * restPerChannel;
+            for (let k = 0; k < keepRest; k++) storeCh(gi, k + 1, ch, floats[src + k]);
+          }
+        }
+      }
+      done += nRec;
+      onProgress(done / count, `正在解析 ${done.toLocaleString()} / ${count.toLocaleString()}${dropped}`);
+      await yieldFrame();
+    }
+
+    if (!(meta.clipSeconds > 0)) {
+      let lo = Infinity, hi = -Infinity;
+      for (let i = 0; i < count; i++) {
+        if (tArr[i] < lo) lo = tArr[i];
+        if (tArr[i] > hi) hi = tArr[i];
+      }
+      meta.clipSeconds = Math.max(hi, 0) - Math.min(lo, 0);
+    }
+    if (!(meta.clipSeconds > 0)) meta.clipSeconds = 1 / (meta.fps || 30);
+    if (!meta.frameCount) meta.frameCount = Math.max(2, Math.round(meta.clipSeconds * meta.fps) + 1);
+
+    return {
+      count, posT, motion, scaleOp, quat, color, tArr, sig, peak, pos3, mot3,
+      meta, nRest, shData, shIsHalf, shLoaded, fileDegree,
+    };
+  } finally {
+    try { reader.releaseLock(); } catch (e) { /* already released */ }
+  }
+}
+
+
+/* -------------------------------------------------------------- the viewer */
+
+const canvas = document.getElementById("canvas");
+const gl = canvas.getContext("webgl2", {
+  alpha: false, antialias: false, depth: false,
+  premultipliedAlpha: true, preserveDrawingBuffer: false,
+  powerPreference: "high-performance",
+});
+
+const ui = {
+  file: document.getElementById("s-file"),
+  total: document.getElementById("s-total"),
+  active: document.getElementById("s-active"),
+  clip: document.getElementById("s-clip"),
+  sh: document.getElementById("s-sh"),
+  fps: document.getElementById("s-fps"),
+  sort: document.getElementById("s-sort"),
+  draw: document.getElementById("s-draw"),
+  splash: document.getElementById("splash"),
+  msg: document.getElementById("msg"),
+  bar: document.querySelector("#bar i"),
+  scrub: document.getElementById("scrub"),
+  tlabel: document.getElementById("tlabel"),
+  play: document.getElementById("play"),
+};
+
+let scene = null;          // parsed data + GL resources
+let prog = null, loc = {};
+let idxBuf = null, idxArr = null;
+let sortKeys = null, sortDepth = null, counts = null, scratch = null;
+
+const cam = {
+  target: [0, 0, 0], dist: 4, yaw: 0, pitch: 0.2,
+  up: [0, -1, 0], fov: 55, home: null,
+};
+const opt = {
+  cull: 0.02, size: 1.0, exposure: 1.0, speed: 1.0,
+  maxRadiusPct: 6, maxSizePct: 100, bg: [0.04, 0.045, 0.05],
+};
+const play = { on: false, t: 0, last: 0 };
+
+let halfWidth = null;      // per-splat temporal half-width for the current cull
+let fpsEMA = 0, lastFrameTs = 0;
+
+function fail(m) {
+  ui.splash.classList.remove("hide");
+  ui.msg.textContent = m;
+  ui.msg.classList.add("err");
+  ui.bar.style.width = "0%";
+}
+
+if (!gl) fail("此浏览器不支持 WebGL2。Safari 请在「开发」菜单启用 WebGL2,或改用 Chrome。");
+
+/* ---- program ---- */
+
+function compile(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS))
+    throw new Error("着色器编译失败: " + gl.getShaderInfoLog(s));
+  return s;
+}
+
+function buildProgram() {
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, VERT));
+  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, FRAG));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS))
+    throw new Error("着色器链接失败: " + gl.getProgramInfoLog(p));
+  prog = p;
+  for (const n of ["uView","uProj","uFocal","uViewport","uTime","uSizeScale",
+                   "uAlphaMin","uExposure","uMaxRadiusPx","uTexW","uPosT","uMotion",
+                   "uScaleOp","uQuat","uColor","uSH","uCamPos","uShDegree"])
+    loc[n] = gl.getUniformLocation(p, n);
+  loc.aIndex = gl.getAttribLocation(p, "aIndex");
+}
+
+function makeTex(unit, internal, format, type, w, h, data) {
+  const tex = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE0 + unit);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texImage2D(gl.TEXTURE_2D, 0, internal, w, h, 0, format, type, data);
+  return tex;
+}
+
+function padTo(src, comps, w, h, Ctor) {
+  const total = w * h * comps;
+  if (src.length === total) return src;
+  const out = new Ctor(total);
+  out.set(src.subarray(0, Math.min(src.length, total)));
+  return out;
+}
+
+let shDummy = null;
+function dummyShTex() {
+  if (shDummy) return shDummy;
+  shDummy = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, shDummy);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
+  while (gl.getError()) {}
+  gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA16F, 1, 1, 1, 0, gl.RGBA, gl.HALF_FLOAT, new Uint16Array(4));
+  if (gl.getError()) {
+    gl.deleteTexture(shDummy);
+    shDummy = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, shDummy);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
+    gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA32F, 1, 1, 1, 0, gl.RGBA, gl.FLOAT, new Float32Array(4));
+  }
+  return shDummy;
+}
+
+function bindShTex(tex) {
+  gl.activeTexture(gl.TEXTURE5);
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex || dummyShTex());
+}
+
+/* Coefficient k lives in layer k, so a lower degree is a prefix of the buffer.
+   If the full upload runs out of GPU memory, retry with fewer layers. */
+function uploadShTexture(s) {
+  if (!s.shData || !s.shLoaded) {
+    s.shTex = dummyShTex();
+    s.shLoaded = 0;
+    s.shData = null;
+    bindShTex(s.shTex);
+    return;
+  }
+  const compsPerLayer = s.texH * s.texW * 4;
+  const internal = s.shIsHalf ? gl.RGBA16F : gl.RGBA32F;
+  const type = s.shIsHalf ? gl.HALF_FLOAT : gl.FLOAT;
+  let deg = s.shLoaded;
+  while (deg > 0) {
+    const layers = (deg + 1) * (deg + 1);
+    const view = s.shData.subarray(0, layers * compsPerLayer);
+    const tex = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
+    while (gl.getError()) {}
+    gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, internal, s.texW, s.texH, layers, 0, gl.RGBA, type, view);
+    if (gl.isContextLost())
+      throw new Error("显存不足，WebGL 上下文已丢失。请用 ?sh=1 或 ?sh=0 重新打开。");
+    if (gl.getError() === gl.NO_ERROR) {
+      s.shTex = tex;
+      s.shLoaded = deg;
+      s.shData = null;
+      return;
+    }
+    gl.deleteTexture(tex);
+    deg--;
+  }
+  s.shTex = dummyShTex();
+  s.shLoaded = 0;
+  s.shData = null;
+  bindShTex(s.shTex);
+}
+
+function disposeScene() {
+  if (scene) {
+    if (scene.tex) for (const t of Object.values(scene.tex)) gl.deleteTexture(t);
+    if (scene.shTex && scene.shTex !== shDummy) gl.deleteTexture(scene.shTex);
+    if (scene.vao) gl.deleteVertexArray(scene.vao);
+  }
+  if (idxBuf) { gl.deleteBuffer(idxBuf); idxBuf = null; }
+  halfWidth = null;
+  scene = null;
+}
+
+function uploadScene(s) {
+  const w = TEXW, h = Math.ceil(s.count / TEXW);
+  const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+  if (h > maxTex)
+    throw new Error(`高斯数量 ${s.count.toLocaleString()} 超出本机纹理上限(最多约 ${(TEXW*maxTex).toLocaleString()})`);
+
+  s.texW = w; s.texH = h;
+  s.tex = {
+    posT:    makeTex(0, gl.RGBA32F, gl.RGBA, gl.FLOAT, w, h, padTo(s.posT, 4, w, h, Float32Array)),
+    motion:  makeTex(1, gl.RGBA32F, gl.RGBA, gl.FLOAT, w, h, padTo(s.motion, 4, w, h, Float32Array)),
+    scaleOp: makeTex(2, gl.RGBA32F, gl.RGBA, gl.FLOAT, w, h, padTo(s.scaleOp, 4, w, h, Float32Array)),
+    quat:    makeTex(3, gl.RGBA32F, gl.RGBA, gl.FLOAT, w, h, padTo(s.quat, 4, w, h, Float32Array)),
+    color:   makeTex(4, gl.RGBA8,   gl.RGBA, gl.UNSIGNED_BYTE, w, h, padTo(s.color, 4, w, h, Uint8Array)),
+  };
+  // The GPU has its own copy. Drop the mirrors the CPU cull does not read
+  // before the spherical-harmonic upload, which is the large allocation.
+  s.posT = null;
+  s.motion = null;
+  s.color = null;
+  uploadShTexture(s);
+
+  idxArr    = new Uint32Array(s.count);
+  sortKeys  = new Uint32Array(s.count);
+  sortDepth = new Float32Array(s.count);
+  scratch   = new Uint32Array(s.count);
+  counts    = new Uint32Array(65536);
+
+  idxBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, idxBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, idxArr.byteLength, gl.DYNAMIC_DRAW);
+
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, idxBuf);
+  gl.enableVertexAttribArray(loc.aIndex);
+  gl.vertexAttribIPointer(loc.aIndex, 1, gl.UNSIGNED_INT, 0, 0);
+  gl.vertexAttribDivisor(loc.aIndex, 1);
+  s.vao = vao;
+
+  // Largest world-space axis per splat. A trained 3DGS scene always carries a
+  // small tail of enormous, nearly transparent Gaussians that act as ambient
+  // fill; seen from inside they smear the whole frame, so the viewer needs to
+  // be able to drop them.
+  s.maxAxis = new Float32Array(s.count);
+  for (let i = 0; i < s.count; i++) {
+    const a = Math.exp(s.scaleOp[4*i]), b = Math.exp(s.scaleOp[4*i+1]), c = Math.exp(s.scaleOp[4*i+2]);
+    s.maxAxis[i] = a > b ? (a > c ? a : c) : (b > c ? b : c);
+  }
+  const step = Math.max(1, Math.floor(s.count / 200000));
+  const sample = [];
+  for (let i = 0; i < s.count; i += step) sample.push(s.maxAxis[i]);
+  sample.sort((a, b) => a - b);
+  s.sizeSorted = Float32Array.from(sample);
+
+  recomputeHalfWidth();
+  autoFrame(s);
+  s.scaleOp = null;
+  s.quat = null;
+}
+
+function sizeLimitFromPct(pct) {
+  if (!scene || pct >= 100) return Infinity;
+  const a = scene.sizeSorted;
+  return a[Math.min(a.length - 1, Math.floor((pct / 100) * a.length))];
+}
+
+/* ---- temporal culling support ---- */
+
+function recomputeHalfWidth() {
+  if (!scene) return;
+  const n = scene.count, thr = opt.cull;
+  if (!halfWidth || halfWidth.length !== n) halfWidth = new Float32Array(n);
+  const { sig, peak, maxAxis } = scene;
+  const limit = sizeLimitFromPct(opt.maxSizePct);
+  let culled = 0;
+  for (let i = 0; i < n; i++) {
+    const p = peak[i];
+    if (p <= thr || maxAxis[i] > limit) { halfWidth[i] = -1; culled++; continue; }
+    // alpha > thr  <=>  |T - t| < sigma * sqrt(2 ln(peak/thr))
+    halfWidth[i] = sig[i] * Math.sqrt(2 * Math.log(p / thr));
+  }
+  scene.culledCount = culled;
+  rebuildTimeIndex();
+}
+
+/* For multi-million splats the per-frame scan is the cost. A file carrying the
+   optimizer's time layout is scanned as a few contiguous ranges; the layout is
+   only valid for cull thresholds at or above the one it was built with.
+   Otherwise splats whose temporal window is below the 75th percentile are
+   bucketed by centre time and only the buckets near T are visited; the
+   long-lived tail is always tested. Smaller scenes keep the tight linear scan
+   — an indirect index is slower there. */
+function rebuildTimeIndex() {
+  scene.timeIndex = null;
+  const lay = USE_LAYOUT ? scene.meta.layout : null;
+  if (lay && opt.cull >= lay.refAlpha * (1 - 1e-6)) {
+    scene.timeIndex = { kind: "layout", ...lay, fps: scene.meta.fps || 30 };
+    return;
+  }
+  if (!scene || scene.count < 3000000) return;
+  const n = scene.count;
+  const { tArr } = scene;
+  const fps = scene.meta.fps || 30;
+  const frames = Math.max(1, scene.meta.frameCount | 0);
+  const step = Math.max(1, Math.floor(n / 200000));
+  const sample = [];
+  for (let i = 0; i < n; i += step) if (halfWidth[i] >= 0) sample.push(halfWidth[i]);
+  if (sample.length < 8) return;
+  sample.sort((a, b) => a - b);
+  const LONG = Math.max(sample[Math.floor(sample.length * 0.75)], 1 / fps);
+
+  const bucketCount = new Int32Array(frames);
+  let nLong = 0, nShort = 0;
+  const frameOf = (i) => {
+    let f = (tArr[i] * fps) | 0;
+    return f < 0 ? 0 : f >= frames ? frames - 1 : f;
+  };
+  for (let i = 0; i < n; i++) {
+    const hw = halfWidth[i];
+    if (hw < 0) continue;
+    if (hw >= LONG) nLong++;
+    else { nShort++; bucketCount[frameOf(i)]++; }
+  }
+  const start = new Uint32Array(frames + 1);
+  for (let f = 0; f < frames; f++) start[f + 1] = start[f] + bucketCount[f];
+  const shortIds = new Uint32Array(nShort);
+  const longIds = new Uint32Array(nLong);
+  const cursor = start.slice();
+  let l = 0;
+  for (let i = 0; i < n; i++) {
+    const hw = halfWidth[i];
+    if (hw < 0) continue;
+    if (hw >= LONG) longIds[l++] = i;
+    else shortIds[cursor[frameOf(i)]++] = i;
+  }
+  scene.timeIndex = { kind: "buckets", longIds, shortIds, start, longSec: LONG, frames, fps };
+}
+
+/* Auto-framing.
+
+   A capture of a real interior has no usable view from outside the shell and no
+   camera poses travel in the PLY, so the viewer has to infer a sensible one:
+
+   1. up axis  — splats lying on a plane are disc-shaped, and their shortest
+      local axis is the surface normal. Floors, counters and ceilings all share
+      one normal, so the axis those normals agree on is the vertical. The sign is
+      whichever side holds less geometry: rigs shoot downward at a subject, so
+      the ceiling is the unreconstructed, empty half.
+   2. view direction — the rig faced the bulk of the geometry, so looking from
+      the opposite side of the densest direction reproduces a filmed angle
+      instead of staring at the back of a wall. */
+function autoFrame(s) {
+  const n = s.count;
+  const step = Math.max(1, Math.floor(n / 300000));
+
+  // --- robust box and opacity-weighted centroid ---
+  const xs = [], ys = [], zs = [];
+  let cx = 0, cy = 0, cz = 0, wsum = 0;
+  for (let i = 0; i < n; i += step) {
+    const i3 = 3*i, w = s.peak[i];
+    xs.push(s.pos3[i3]); ys.push(s.pos3[i3+1]); zs.push(s.pos3[i3+2]);
+    cx += s.pos3[i3]*w; cy += s.pos3[i3+1]*w; cz += s.pos3[i3+2]*w; wsum += w;
+  }
+  const pct = (a, q) => { a.sort((p, r) => p - r); return a[Math.min(a.length-1, Math.max(0, Math.floor(q*a.length)))]; };
+  const box = [[pct(xs,0.02), pct(xs,0.98)], [pct(ys,0.02), pct(ys,0.98)], [pct(zs,0.02), pct(zs,0.98)]];
+  const extent = Math.max(box[0][1]-box[0][0], box[1][1]-box[1][0], box[2][1]-box[2][0], 0.1);
+  const centroid = wsum > 0 ? [cx/wsum, cy/wsum, cz/wsum]
+                            : box.map((b) => (b[0]+b[1])/2);
+
+  // --- which axis is vertical, and which way is up ---
+  const align = [0, 0, 0];
+  const halfMass = [[0,0], [0,0], [0,0]];      // [negative side, positive side]
+  for (let i = 0; i < n; i += step) {
+    const i4 = 4*i, i3 = 3*i;
+    const sx = Math.exp(s.scaleOp[i4]), sy = Math.exp(s.scaleOp[i4+1]), sz = Math.exp(s.scaleOp[i4+2]);
+    const so = [sx, sy, sz].slice().sort((a, b) => a - b);
+    for (let k = 0; k < 3; k++) {
+      const d = [s.pos3[i3]-centroid[0], s.pos3[i3+1]-centroid[1], s.pos3[i3+2]-centroid[2]][k];
+      halfMass[k][d < 0 ? 0 : 1] += s.peak[i];
+    }
+    if (so[1] <= 0 || 1 - so[0]/so[1] < 0.7) continue;   // not disc-like enough
+    const area = so[1] * so[2];
+    const e = (sx <= sy && sx <= sz) ? 0 : (sy <= sz ? 1 : 2);
+    let w = s.quat[i4], x = s.quat[i4+1], y = s.quat[i4+2], z = s.quat[i4+3];
+    const ql = Math.hypot(w, x, y, z) || 1; w/=ql; x/=ql; y/=ql; z/=ql;
+    const R = [
+      [1-2*(y*y+z*z), 2*(x*y-w*z),   2*(x*z+w*y)],
+      [2*(x*y+w*z),   1-2*(x*x+z*z), 2*(y*z-w*x)],
+      [2*(x*z-w*y),   2*(y*z+w*x),   1-2*(x*x+y*y)],
+    ];
+    for (let k = 0; k < 3; k++) align[k] += area * Math.abs(R[k][e]);
+  }
+  let axis = 0;
+  for (let k = 1; k < 3; k++) if (align[k] > align[axis]) axis = k;
+  const sign = halfMass[axis][1] < halfMass[axis][0] ? 1 : -1;   // emptier half is up
+  cam.up = [0, 0, 0]; cam.up[axis] = sign;
+
+  // --- look from opposite the densest direction ---
+  const { e1, e2, up } = orbitBasis();
+  let dx = 0, dy = 0, dz = 0;
+  for (let i = 0; i < n; i += step) {
+    const i3 = 3*i;
+    let vx = s.pos3[i3]-centroid[0], vy = s.pos3[i3+1]-centroid[1], vz = s.pos3[i3+2]-centroid[2];
+    const L = Math.hypot(vx, vy, vz);
+    if (L < 1e-6) continue;
+    const w = s.peak[i] / L;                 // near, solid geometry dominates
+    dx += vx/L*w; dy += vy/L*w; dz += vz/L*w;
+  }
+  // camera sits opposite the mass, slightly above the horizon
+  let v = [-dx, -dy, -dz];
+  const vl = Math.hypot(v[0], v[1], v[2]);
+  if (vl < 1e-9) v = e1.slice(); else v = [v[0]/vl, v[1]/vl, v[2]/vl];
+  const d = extent * 0.55;
+  applyView([centroid[0] + v[0]*d, centroid[1] + v[1]*d, centroid[2] + v[2]*d],
+            centroid, cam.up);
+}
+
+/* Point the orbit camera at `target` from `eye`. The orbit state (yaw, pitch,
+   dist) is recovered from the offset direction in the current up-axis basis. */
+function applyView(eye, target, upVec) {
+  cam.up = upVec.slice();
+  cam.target = target.slice();
+  const off = [eye[0]-target[0], eye[1]-target[1], eye[2]-target[2]];
+  cam.dist = Math.max(Math.hypot(off[0], off[1], off[2]), 1e-3);
+
+  const { e1, e2, up } = orbitBasis();
+  const v = off.map((q) => q / cam.dist);
+  const vUp = v[0]*up[0] + v[1]*up[1] + v[2]*up[2];
+  cam.pitch = Math.asin(Math.max(-1, Math.min(1, vUp)));
+  const h = [v[0]-vUp*up[0], v[1]-vUp*up[1], v[2]-vUp*up[2]];
+  const hl = Math.hypot(h[0], h[1], h[2]);
+  cam.yaw = hl < 1e-9 ? 0 : Math.atan2(
+    (h[0]*e2[0] + h[1]*e2[1] + h[2]*e2[2]) / hl,
+    (h[0]*e1[0] + h[1]*e1[1] + h[2]*e1[2]) / hl,
+  );
+
+  cam.home = { target: cam.target.slice(), dist: cam.dist, yaw: cam.yaw, pitch: cam.pitch, up: cam.up.slice() };
+
+  const sel = document.getElementById("c-up");
+  if (sel) {
+    const key = cam.up.map((q) => String(q)).join(",");
+    if ([...sel.options].some((o) => o.value === key)) sel.value = key;
+  }
+}
+
+function orbitBasis() {
+  // orthonormal (e1, e2, up) for a spherical orbit about an arbitrary up axis
+  const u = cam.up, ul = Math.hypot(u[0], u[1], u[2]) || 1;
+  const up = [u[0]/ul, u[1]/ul, u[2]/ul];
+  const a = Math.abs(up[0]) < 0.9 ? [1, 0, 0] : [0, 0, 1];
+  let e1 = [up[1]*a[2] - up[2]*a[1], up[2]*a[0] - up[0]*a[2], up[0]*a[1] - up[1]*a[0]];
+  const l = Math.hypot(e1[0], e1[1], e1[2]) || 1;
+  e1 = [e1[0]/l, e1[1]/l, e1[2]/l];
+  const e2 = [up[1]*e1[2] - up[2]*e1[1], up[2]*e1[0] - up[0]*e1[2], up[0]*e1[1] - up[1]*e1[0]];
+  return { e1, e2, up };
+}
+
+function eyePosition() {
+  const { e1, e2, up } = orbitBasis();
+  const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+  const d = cam.dist;
+  return [
+    cam.target[0] + (cp*(cy*e1[0] + sy*e2[0]) + sp*up[0]) * d,
+    cam.target[1] + (cp*(cy*e1[1] + sy*e2[1]) + sp*up[1]) * d,
+    cam.target[2] + (cp*(cy*e1[2] + sy*e2[2]) + sp*up[2]) * d,
+  ];
+}
+
+/* ---- per-frame cull + depth sort ---- */
+
+function buildDrawList(T, view, tanX, tanY) {
+  const s = scene, n = s.count;
+  const { tArr, pos3, mot3, maxAxis } = s;
+  const v0 = view[0], v4 = view[4], v8 = view[8],  v12 = view[12];
+  const v1 = view[1], v5 = view[5], v9 = view[9],  v13 = view[13];
+  const v2 = view[2], v6 = view[6], v10 = view[10], v14 = view[14];
+  // Frustum test on the splat centre, padded by its 3-sigma footprint. The
+  // side planes are tilted, so the pad along x (or y) is r / cos(half fov).
+  const rkx = CUT * opt.size * Math.sqrt(1 + tanX * tanX);
+  const rky = CUT * opt.size * Math.sqrt(1 + tanY * tanY);
+
+  let m = 0, tested = 0, dmin = Infinity, dmax = -Infinity;
+  const accept = (i, dt) => {
+    const i3 = i * 3;
+    const px = pos3[i3]   + mot3[i3]   * dt;
+    const py = pos3[i3+1] + mot3[i3+1] * dt;
+    const pz = pos3[i3+2] + mot3[i3+2] * dt;
+    const zv = v2*px + v6*py + v10*pz + v14;   // view space z, negative in front
+    if (zv > -0.05) return;
+    const d = -zv;
+    const ma = maxAxis[i];
+    const ex = d * tanX + rkx * ma;
+    const xv = v0*px + v4*py + v8*pz + v12;
+    if (xv > ex || xv < -ex) return;
+    const ey = d * tanY + rky * ma;
+    const yv = v1*px + v5*py + v9*pz + v13;
+    if (yv > ey || yv < -ey) return;
+    sortDepth[m] = d; idxArr[m] = i; m++;
+    if (d < dmin) dmin = d;
+    if (d > dmax) dmax = d;
+  };
+  const ti = s.timeIndex;
+  if (ti && ti.kind === "layout") {
+    const { widths, buckets: B, start, fps } = ti;
+    const f = T * fps;
+    for (let k = 0; k < widths.length; k++) {
+      const lo = Math.max(0, Math.floor(f - widths[k]));
+      const hi = Math.min(B - 1, Math.floor(f));
+      if (lo > hi) continue;
+      const a = start[k * (B + 1) + lo], b = start[k * (B + 1) + hi + 1];
+      tested += b - a;
+      for (let i = a; i < b; i++) {
+        const hw = halfWidth[i];
+        const dt = T - tArr[i];
+        if (dt >= -hw && dt <= hw) accept(i, dt);
+      }
+    }
+  } else if (ti) {
+    const { longIds, shortIds, start, longSec, frames, fps } = ti;
+    tested += longIds.length;
+    for (let k = 0; k < longIds.length; k++) {
+      const i = longIds[k];
+      const dt = T - tArr[i];
+      if (dt >= -halfWidth[i] && dt <= halfWidth[i]) accept(i, dt);
+    }
+    const radius = Math.ceil(longSec * fps) + 1;
+    const cf = T * fps;
+    const f0 = Math.max(0, Math.floor(cf - radius));
+    const f1 = Math.min(frames - 1, Math.ceil(cf + radius));
+    for (let f = f0; f <= f1; f++) {
+      tested += start[f + 1] - start[f];
+      for (let k = start[f]; k < start[f + 1]; k++) {
+        const i = shortIds[k];
+        const dt = T - tArr[i];
+        if (dt >= -halfWidth[i] && dt <= halfWidth[i]) accept(i, dt);
+      }
+    }
+  } else {
+    tested = n;
+    for (let i = 0; i < n; i++) {
+      const hw = halfWidth[i];
+      if (hw < 0) continue;
+      const dt = T - tArr[i];
+      if (dt < -hw || dt > hw) continue;
+      accept(i, dt);
+    }
+  }
+  s.lastTested = tested;
+  if (m === 0) return 0;
+
+  // 16-bit counting sort, emitting far -> near for correct alpha compositing
+  const span = dmax - dmin;
+  const scale = span > 1e-9 ? 65535 / span : 0;
+  counts.fill(0);
+  for (let i = 0; i < m; i++) {
+    const b = 65535 - ((sortDepth[i] - dmin) * scale) | 0;
+    sortKeys[i] = b; counts[b]++;
+  }
+  let run = 0;
+  for (let b = 0; b < 65536; b++) { const c = counts[b]; counts[b] = run; run += c; }
+  for (let i = 0; i < m; i++) scratch[counts[sortKeys[i]]++] = idxArr[i];
+  idxArr.set(scratch.subarray(0, m));
+  return m;
+}
+
+/* ---- draw ---- */
+
+const FORCE_RES = (new URLSearchParams(location.search).get("res") || "").match(/^(\d+)x(\d+)$/);
+
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  let w = Math.floor(canvas.clientWidth * dpr), h = Math.floor(canvas.clientHeight * dpr);
+  if (FORCE_RES) { w = +FORCE_RES[1]; h = +FORCE_RES[2]; }
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+}
+
+function render(ts) {
+  requestAnimationFrame(render);
+  if (!scene || !prog) return;
+  drawFrame(ts);
+}
+
+const QUERY = new URLSearchParams(location.search);
+let USE_FRUSTUM = QUERY.get("frustum") !== "0";
+let FRUSTUM_PAD = 1;
+const USE_LAYOUT = QUERY.get("layout") !== "0";
+let lastGeomKey = null, lastDrawKey = null, lastM = 0;
+
+function sameKey(a, b) {
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function invalidateFrame() { lastGeomKey = null; lastDrawKey = null; }
+
+function drawFrame(ts, force = false) {
+  resize();
+  const W = canvas.width, H = canvas.height;
+
+  // advance playback
+  const clip = scene.meta.clipSeconds;
+  if (play.on) {
+    const dt = play.last ? Math.min((ts - play.last) / 1000, 0.25) : 0;
+    play.t = (play.t + dt * opt.speed) % clip;
+    ui.scrub.value = String(Math.round((play.t / clip) * 1000));
+  }
+  play.last = ts;
+
+  const frameIdx = Math.round(play.t * scene.meta.fps);
+  ui.tlabel.textContent = `${play.t.toFixed(2)}s · 帧 ${frameIdx}`;
+
+  const eye = eyePosition();
+  const view = mat4LookAt(eye, cam.target, cam.up);
+  const aspect = W / H;
+  const fovy = cam.fov * DEG2RAD;
+  const near = Math.max(cam.dist * 0.002, 0.01);
+  const proj = mat4Perspective(fovy, aspect, near, cam.dist * 20 + 100);
+  const fy = H / (2 * Math.tan(fovy / 2));
+  const tanY = USE_FRUSTUM ? Math.tan(fovy / 2) * FRUSTUM_PAD : 1e30;
+  const tanX = USE_FRUSTUM ? tanY * aspect : 1e30;
+
+  // Paused with a still camera: nothing to recompute, and the canvas keeps
+  // showing the last frame if we draw nothing.
+  const geomKey = [play.t, W, H, opt.cull, opt.maxSizePct, opt.size, ...view];
+  const drawKey = [opt.exposure, opt.maxRadiusPct, opt.shDegree, ...opt.bg];
+  const geomSame = !force && sameKey(geomKey, lastGeomKey);
+  if (geomSame && sameKey(drawKey, lastDrawKey)) {
+    lastFrameTs = ts;
+    return null;
+  }
+
+  const t0 = performance.now();
+  const m = geomSame ? lastM : buildDrawList(play.t, view, tanX, tanY);
+  const t1 = performance.now();
+  lastGeomKey = geomKey; lastDrawKey = drawKey; lastM = m;
+
+  gl.viewport(0, 0, W, H);
+  gl.clearColor(opt.bg[0], opt.bg[1], opt.bg[2], 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+
+  if (m > 0) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, idxBuf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, idxArr, 0, m);
+
+    gl.useProgram(prog);
+    gl.bindVertexArray(scene.vao);
+    gl.disable(gl.DEPTH_TEST);
+    gl.enable(gl.BLEND);
+    gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+    gl.uniformMatrix4fv(loc.uView, false, view);
+    gl.uniformMatrix4fv(loc.uProj, false, proj);
+    gl.uniform2f(loc.uFocal, fy, fy);
+    gl.uniform2f(loc.uViewport, W, H);
+    gl.uniform1f(loc.uTime, play.t);
+    gl.uniform1f(loc.uSizeScale, opt.size);
+    gl.uniform1f(loc.uAlphaMin, opt.cull);
+    gl.uniform1f(loc.uExposure, opt.exposure);
+    gl.uniform1f(loc.uMaxRadiusPx, (opt.maxRadiusPct / 100) * H);
+    gl.uniform1i(loc.uTexW, scene.texW);
+    gl.uniform1i(loc.uPosT, 0); gl.uniform1i(loc.uMotion, 1);
+    gl.uniform1i(loc.uScaleOp, 2); gl.uniform1i(loc.uQuat, 3);
+    gl.uniform1i(loc.uColor, 4);
+    gl.uniform1i(loc.uSH, 5);
+    gl.uniform3f(loc.uCamPos, eye[0], eye[1], eye[2]);
+    gl.uniform1i(loc.uShDegree, scene.shLoaded ? Math.min(opt.shDegree | 0, scene.shLoaded) : 0);
+    bindShTex(scene.shTex);
+
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, m);
+  }
+  const t2 = performance.now();
+
+  if (lastFrameTs) {
+    const inst = 1000 / Math.max(ts - lastFrameTs, 0.001);
+    fpsEMA = fpsEMA ? fpsEMA * 0.9 + inst * 0.1 : inst;
+  }
+  lastFrameTs = ts;
+
+  ui.active.textContent = m.toLocaleString() + ` (${(100*m/scene.count).toFixed(1)}%)`;
+  ui.fps.textContent = fpsEMA.toFixed(0) + " fps";
+  ui.sort.textContent = (t1 - t0).toFixed(1) + " ms";
+  ui.draw.textContent = (t2 - t1).toFixed(1) + " ms";
+  return { m, cullMs: t1 - t0, tested: scene.lastTested };
+}
+
+/* -------------------------------------------------------------- load paths */
+
+async function loadSidecar(url) {
+  try {
+    const side = await fetch(url.replace(/\.ply$/i, "") + ".4dv.json");
+    if (!side.ok) return null;
+    const j = await side.json();
+    if (j.view && j.view.eye && j.view.target) return j.view;
+  } catch (_) { /* sidecar is optional */ }
+  return null;
+}
+
+async function loadFromUrl(url) {
+  ui.splash.classList.remove("hide");
+  ui.msg.classList.remove("err");
+  ui.msg.textContent = "正在打开…";
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`下载失败 ${res.status} ${res.statusText}`);
+  if (!res.body) throw new Error("浏览器不能流式读取这个地址");
+  const viewP = loadSidecar(url);
+  await ingestStream(res.body, url.split("/").pop(), viewP);
+}
+
+function viewFromQuery() {
+  const raw = new URLSearchParams(location.search).get("cam");
+  if (!raw) return null;
+  const parts = raw.split(";").map((p) => p.split(",").map(Number));
+  if (parts.length < 2 || parts[0].length !== 3 || parts[1].length !== 3) return null;
+  return { eye: parts[0], target: parts[1], up: parts[2] ?? [0, 0, 1] };
+}
+
+function streamFromFile(file) {
+  if (file.stream) return file.stream();
+  return new Response(file).body;
+}
+
+function refreshShControls() {
+  const slider = document.getElementById("c-sh");
+  const loaded = scene ? scene.shLoaded : 0;
+  const file = scene ? scene.meta.shDegree : 0;
+  slider.max = String(loaded);
+  slider.value = String(Math.min(opt.shDegree, loaded));
+  slider.disabled = loaded === 0;
+  const active = loaded ? Math.min(opt.shDegree | 0, loaded) : 0;
+  document.getElementById("v-sh").textContent = String(active);
+  ui.sh.textContent = file > loaded ? `${loaded}/${file}` : String(file || 0);
+  ui.sh.title = file > loaded
+    ? `文件含 SH${file}，这次载入了 SH${loaded}。地址栏加 ?sh=${file} 可再试满阶，或降低到 ?sh=1 以省显存。`
+    : (loaded ? `正在绘制 SH${active}，滑条可降到 0（只留 DC）` : "文件没有高阶球谐");
+}
+
+async function ingestStream(stream, name, viewHint) {
+  const loadT0 = performance.now();
+  ui.splash.classList.remove("hide");
+  ui.msg.classList.remove("err");
+  disposeScene();
+  invalidateFrame();
+  let parsed;
+  try {
+    parsed = await parsePlyStream(stream, (frac, label) => {
+      ui.bar.style.width = (Math.max(0, Math.min(1, frac)) * 100).toFixed(1) + "%";
+      ui.msg.textContent = label;
+    });
+    ui.msg.textContent = "正在上传到显存…";
+    ui.bar.style.width = "100%";
+    await yieldFrame();
+    scene = parsed;
+    if (!prog) buildProgram();
+    uploadScene(scene);
+  } catch (e) {
+    disposeScene();
+    throw e;
+  }
+
+  const hinted = viewHint && typeof viewHint.then === "function" ? await viewHint : viewHint;
+  const view = viewFromQuery() ?? hinted;
+  if (view) applyView(view.eye, view.target, view.up ?? [0, 0, 1]);
+
+  opt.shDegree = scene.shLoaded;
+  play.t = 0; play.last = 0; ui.scrub.value = "0";
+  ui.file.textContent = name.length > 22 ? name.slice(0, 20) + "…" : name;
+  ui.file.title = name;
+  ui.total.textContent = scene.count.toLocaleString();
+  ui.clip.textContent = `${scene.meta.clipSeconds.toFixed(2)}s · ${scene.meta.fps}fps`;
+  refreshShControls();
+  scene.loadMs = performance.now() - loadT0;
+  ui.splash.classList.add("hide");
+  setPlaying(true);
+}
+
+/* Render the same instants with and without the frustum test and compare the
+   whole frame: the test must only remove splats that land off screen. */
+function frustumDiff(clip) {
+  const saved = USE_FRUSTUM;
+  const grab = () => {
+    const px = new Uint8Array(canvas.width * canvas.height * 4);
+    gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    return px;
+  };
+  let maxDiff = 0, over2 = 0, total = 0;
+  for (const frac of [0.1, 0.5, 0.9]) {
+    play.t = frac * clip;
+    USE_FRUSTUM = true;  drawFrame(performance.now(), true); const a = grab();
+    USE_FRUSTUM = false; drawFrame(performance.now(), true); const b = grab();
+    for (let i = 0; i < a.length; i += 4) {
+      const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i+1] - b[i+1]), Math.abs(a[i+2] - b[i+2]));
+      if (d > maxDiff) maxDiff = d;
+      if (d > 2) over2++;
+      total++;
+    }
+  }
+  USE_FRUSTUM = saved;
+  return { maxDiff, pixelsOver2Pct: +(100 * over2 / total).toFixed(4) };
+}
+
+/* ?bench=N: after loading, pause and step through N instants of the clip at
+   the loaded camera. Each step times the CPU cull + sort and the whole frame
+   including GPU completion (a 1-pixel readPixels waits for the draw). */
+async function runBench(steps) {
+  setPlaying(false);
+  const clip = scene.meta.clipSeconds;
+  const rows = [];
+  for (let k = 0; k < steps + 2; k++) {
+    play.t = ((k % steps) + 0.5) / steps * clip;
+    const f0 = performance.now();
+    const r = drawFrame(performance.now(), true);
+    const px = new Uint8Array(4);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const frameMs = performance.now() - f0;
+    if (k >= 2) rows.push({ t: play.t, m: r.m, tested: r.tested, cullMs: r.cullMs, frameMs });
+    await new Promise((res) => setTimeout(res, 0));
+  }
+  const med = (key) => {
+    const v = rows.map((r) => r[key]).sort((a, b) => a - b);
+    return v[v.length >> 1];
+  };
+  const mean = (key) => rows.reduce((a, r) => a + r[key], 0) / rows.length;
+  const out = {
+    file: ui.file.title, splats: scene.count, sh: scene.shLoaded,
+    index: scene.timeIndex ? scene.timeIndex.kind : "linear",
+    frustum: USE_FRUSTUM, canvas: [canvas.width, canvas.height],
+    loadS: +(scene.loadMs / 1000).toFixed(1),
+    testedAvg: Math.round(mean("tested")), drawnAvg: Math.round(mean("m")),
+    cullMsMedian: +med("cullMs").toFixed(1), frameMsMedian: +med("frameMs").toFixed(1),
+    cullMsMax: +Math.max(...rows.map((r) => r.cullMs)).toFixed(1),
+  };
+  if (QUERY.get("check") === "1") out.frustumDiff = frustumDiff(clip);
+  window.__bench = out;
+  ui.splash.classList.remove("hide");
+  ui.msg.classList.remove("err");
+  ui.msg.textContent = "bench " + JSON.stringify(out);
+  return out;
+}
+
+/* ------------------------------------------------------------------ inputs */
+
+function setPlaying(on) {
+  play.on = on;
+  play.last = 0;
+  ui.play.textContent = on ? "❚❚" : "▶";
+}
+
+ui.play.onclick = () => setPlaying(!play.on);
+
+ui.scrub.oninput = () => {
+  if (!scene) return;
+  setPlaying(false);
+  play.t = (+ui.scrub.value / 1000) * scene.meta.clipSeconds;
+};
+
+const bind = (id, vid, fmt, apply) => {
+  const el = document.getElementById(id), out = document.getElementById(vid);
+  el.oninput = () => { const v = +el.value; out.textContent = fmt(v); apply(v); };
+};
+bind("c-cull", "v-cull", (v) => v.toFixed(3), (v) => { opt.cull = v; recomputeHalfWidth(); });
+bind("c-maxrad", "v-maxrad", (v) => v.toFixed(1) + "%", (v) => { opt.maxRadiusPct = v; });
+bind("c-maxsize", "v-maxsize", (v) => (v >= 100 ? "100%" : v.toFixed(1) + "%"), (v) => { opt.maxSizePct = v; recomputeHalfWidth(); });
+bind("c-size", "v-size", (v) => v.toFixed(2), (v) => { opt.size = v; });
+bind("c-exp",  "v-exp",  (v) => v.toFixed(2), (v) => { opt.exposure = v; });
+bind("c-speed","v-speed",(v) => v.toFixed(2) + "×", (v) => { opt.speed = v; });
+document.getElementById("c-sh").oninput = (e) => {
+  opt.shDegree = +e.target.value;
+  refreshShControls();
+};
+
+document.getElementById("c-up").onchange = (e) => {
+  cam.up = e.target.value.split(",").map(Number);
+};
+document.getElementById("c-bg").onchange = (e) => {
+  opt.bg = e.target.value.split(",").map(Number);
+};
+document.getElementById("b-reset").onclick = () => {
+  if (!cam.home) return;
+  cam.target = cam.home.target.slice();
+  cam.dist = cam.home.dist; cam.yaw = cam.home.yaw; cam.pitch = cam.home.pitch;
+  cam.up = cam.home.up.slice();
+  document.getElementById("c-up").value = cam.up.join(",");
+};
+document.getElementById("collapse").onclick = (e) => {
+  const p = document.getElementById("panel");
+  p.classList.toggle("collapsed");
+  e.target.textContent = p.classList.contains("collapsed") ? "+" : "−";
+};
+
+const fileInput = document.getElementById("file");
+document.getElementById("b-open").onclick = () => fileInput.click();
+fileInput.onchange = async () => {
+  const f = fileInput.files[0];
+  if (f) { try { await ingestStream(streamFromFile(f), f.name, null); } catch (e) { fail(e.message); } }
+};
+
+/* orbit / pan / zoom */
+let drag = null;
+canvas.addEventListener("pointerdown", (e) => {
+  canvas.setPointerCapture(e.pointerId);
+  drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey };
+});
+canvas.addEventListener("pointerup", (e) => {
+  if (drag) canvas.releasePointerCapture(e.pointerId);
+  drag = null;
+});
+canvas.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  drag.x = e.clientX; drag.y = e.clientY;
+  if (drag.pan) {
+    // move the target in the camera's screen plane
+    const eye = eyePosition();
+    const view = mat4LookAt(eye, cam.target, cam.up);
+    const right = [view[0], view[4], view[8]];
+    const up    = [view[1], view[5], view[9]];
+    const k = cam.dist * 0.0018;
+    for (let i = 0; i < 3; i++) cam.target[i] += (-dx * right[i] + dy * up[i]) * k;
+  } else {
+    cam.yaw -= dx * 0.005;
+    cam.pitch = Math.max(-1.5, Math.min(1.5, cam.pitch + dy * 0.005));
+  }
+});
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+canvas.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  cam.dist *= Math.exp(Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY) * 0.002, 0.25));
+  cam.dist = Math.max(1e-3, cam.dist);
+}, { passive: false });
+
+window.addEventListener("keydown", (e) => {
+  if (!scene) return;
+  if (e.code === "Space") { e.preventDefault(); setPlaying(!play.on); }
+  const stepFrame = (dir) => {
+    setPlaying(false);
+    const dt = 1 / scene.meta.fps;
+    play.t = (play.t + dir * dt + scene.meta.clipSeconds) % scene.meta.clipSeconds;
+    ui.scrub.value = String(Math.round((play.t / scene.meta.clipSeconds) * 1000));
+  };
+  if (e.code === "ArrowRight") { e.preventDefault(); stepFrame(1); }
+  if (e.code === "ArrowLeft")  { e.preventDefault(); stepFrame(-1); }
+});
+
+/* drag & drop */
+const dropEl = document.getElementById("drop");
+let dragDepth = 0;
+window.addEventListener("dragenter", (e) => { e.preventDefault(); if (++dragDepth) dropEl.classList.add("on"); });
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; dropEl.classList.remove("on"); } });
+window.addEventListener("drop", async (e) => {
+  e.preventDefault(); dragDepth = 0; dropEl.classList.remove("on");
+  const f = e.dataTransfer.files[0];
+  if (f) { try { await ingestStream(streamFromFile(f), f.name, null); } catch (err) { fail(err.message); } }
+});
+
+/* ------------------------------------------------------------------- start */
+
+requestAnimationFrame(render);
+
+function buildSelfTestPly() {
+  const names = ["x","y","z","nx","ny","nz","f_dc_0","f_dc_1","f_dc_2"];
+  for (let i = 0; i < 45; i++) names.push("f_rest_" + i);
+  names.push("opacity","scale_0","scale_1","scale_2","rot_0","rot_1","rot_2","rot_3",
+             "t","t_scale","motion_0","motion_1","motion_2");
+  let header = "ply\nformat binary_little_endian 1.0\n";
+  header += "comment source_fps 30\ncomment frame_count 30\ncomment clip_seconds 1\ncomment sh_degree 3\n";
+  header += "element vertex 1\n";
+  for (const n of names) header += `property float ${n}\n`;
+  header += "end_header\n";
+  const rec = new Float32Array(names.length);
+  const at = (n) => names.indexOf(n);
+  rec[at("rot_0")] = 1;
+  rec[at("opacity")] = 8;
+  const s = Math.log(0.06);
+  rec[at("scale_0")] = s; rec[at("scale_1")] = s; rec[at("scale_2")] = s;
+  rec[at("t_scale")] = 0;
+  // sh[2] = f_rest_1, sh[6] = f_rest_5, red channel only. See runSelfTest.
+  rec[at("f_rest_1")] = 0.25;
+  rec[at("f_rest_5")] = 0.25;
+  const hb = new TextEncoder().encode(header);
+  const out = new Uint8Array(hb.length + rec.byteLength);
+  out.set(hb, 0);
+  out.set(new Uint8Array(rec.buffer), hb.length);
+  return out;
+}
+
+function readCenter() {
+  const x = canvas.width >> 1, y = canvas.height >> 1;
+  const p = new Uint8Array(4);
+  gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, p);
+  return [p[0], p[1], p[2], canvas.width, canvas.height];
+}
+
+async function runSelfTest() {
+  await ingestStream(new Blob([buildSelfTestPly()]).stream(), "selftest.ply", null);
+  await new Promise((r) => requestAnimationFrame(r));
+  setPlaying(false);
+  play.t = 0;
+  applyView([0, 0, 2], [0, 0, 0], [0, 1, 0]);
+  opt.exposure = 1;
+  opt.maxRadiusPct = 50;
+  if (!canvas.width || !canvas.height) throw new Error("画布尺寸为 0");
+
+  opt.shDegree = 0;
+  drawFrame(performance.now());
+  const c0 = readCenter();
+  opt.shDegree = 3;
+  drawFrame(performance.now());
+  const c3 = readCenter();
+
+  const C1 = 0.4886025119029199, C22 = 0.31539156525252005;
+  // dir = normalize((0,0,0)-(0,0,2)) = (0,0,-1)
+  // 0.5 - C1*0.25 + C22*2*0.25
+  const expect = 0.5 - C1 * 0.25 + C22 * 2 * 0.25;
+  const er = Math.round(expect * 255);
+  const near = (v, t, tol) => Math.abs(v - t) <= tol;
+  const sh0ok = near(c0[0], 128, 3) && near(c0[1], 128, 3) && near(c0[2], 128, 3);
+  const sh3ok = near(c3[0], er, 4) && near(c3[1], 128, 4) && near(c3[2], 128, 4);
+  const pass = sh0ok && sh3ok;
+  ui.splash.classList.remove("hide");
+  ui.msg.classList.toggle("err", !pass);
+  ui.msg.textContent = pass
+    ? `selftest 通过  SH0=${c0.slice(0,3).join(",")}  SH3=${c3.slice(0,3).join(",")}（期望红通道约 ${er}）`
+    : `selftest 失败  SH0=${c0.join(",")}  SH3=${c3.join(",")}  期望红 ${er} 绿蓝 128`;
+  ui.bar.style.width = pass ? "100%" : "0%";
+  return pass;
+}
+
+(async () => {
+  if (!gl) return;
+  const q = new URLSearchParams(location.search);
+  if (q.get("selftest") === "1") {
+    try { await runSelfTest(); } catch (e) { fail(e.message); }
+    return;
+  }
+  const url = q.get("url");
+  if (!url) {
+    ui.msg.textContent = "把 4D PLY 拖进窗口,或点「打开文件」";
+    ui.bar.style.width = "0%";
+    return;
+  }
+  try {
+    await loadFromUrl(url);
+    const steps = parseInt(q.get("bench") || "0", 10);
+    if (steps > 0) await runBench(steps);
+  } catch (e) { window.__bench = { error: e.message }; fail(e.message); }
+})();
+</script>
+</body>
+</html>

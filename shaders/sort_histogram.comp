@@ -1,0 +1,15 @@
+#version 440
+layout(local_size_x=256) in;
+layout(std140,binding=0) uniform Params { mat4 view; uvec4 config; vec4 frame; } u;
+layout(std430,binding=1) readonly buffer Keys { uvec2 values[]; } inputKeys;
+layout(std430,binding=2) writeonly buffer Histogram { uint counts[]; } hist;
+shared uint counts[16];
+void main() {
+    uint lane=gl_LocalInvocationID.x;
+    if(lane<16u)counts[lane]=0u;
+    barrier();
+    uint i=gl_GlobalInvocationID.x;
+    if(i<u.config.x)atomicAdd(counts[(inputKeys.values[i].x>>u.config.z)&15u],1u);
+    barrier();
+    if(lane<16u)hist.counts[lane*u.config.y+gl_WorkGroupID.x]=counts[lane];
+}

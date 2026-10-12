@@ -1,0 +1,39 @@
+{
+  "format": "4dv_4dgs_ply",
+  "time_attribute": "t",
+  "source_fps": 30.0,
+  "frame_count": 300,
+  "clip_seconds": 9.966667,
+  "num_splats": 1802399,
+  "sh_degree": 0,
+  "includes_normals": false,
+  "file_size_bytes": 137005576,
+  "optimized_from": {
+    "file": "cook_spinach_web_sh0_2m.ply",
+    "num_splats": 1844948
+  },
+  "layout": {
+    "kind": "time_levels_v1",
+    "ref_alpha": 0.01,
+    "level_ratio": 1.25,
+    "levels": 23
+  },
+  "view": {
+    "eye": [
+      3.7264,
+      -0.1628,
+      -0.1193
+    ],
+    "target": [
+      -1.7526,
+      0.0849,
+      -0.0909
+    ],
+    "up": [
+      0,
+      0,
+      1
+    ],
+    "source": "mean of the 21 COLMAP training cameras; target is the opacity-weighted centroid projected onto the rig axis"
+  }
+}

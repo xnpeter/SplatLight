@@ -1,0 +1,72 @@
+#pragma once
+#include "model.h"
+#include "visibility.h"
+#include <QRhiWidget>
+#include <QPoint>
+#include <functional>
+#include <memory>
+#include <span>
+class QRhi;class QRhiBuffer;class QRhiTexture;class QRhiSampler;
+class QRhiShaderResourceBindings;class QRhiGraphicsPipeline;
+class GuideOverlay;
+class PreviewReadback;
+namespace sl { class GpuSort; }
+
+class Viewport : public QRhiWidget {
+    Q_OBJECT
+public:
+    explicit Viewport(QWidget *parent=nullptr);
+    ~Viewport() override;
+    sl::Document *document=nullptr;
+    std::shared_ptr<sl::Scene> scene;
+    sl::Camera camera;
+    float maxSigma=.06f;
+    void setScene(std::shared_ptr<sl::Scene>);
+    void invalidate(bool sort=false);
+    void resetCamera();
+    void requestPreview();
+    void setSortBackend(QString backend);
+    QMatrix4x4 projection() const;
+    QPointF project(QVector3D p,bool *visible=nullptr) const;
+    std::function<void()> windowChanged;
+signals:
+    void frameStats(int visible,double milliseconds);
+    void error(QString message);
+    void previewReady(QImage image);
+    void contentChanged();
+    void previewError(QString message);
+protected:
+    void initialize(QRhiCommandBuffer *) override;
+    void render(QRhiCommandBuffer *) override;
+    void releaseResources() override;
+    void resizeEvent(QResizeEvent *) override;
+    void mousePressEvent(QMouseEvent *) override;
+    void mouseMoveEvent(QMouseEvent *) override;
+    void mouseReleaseEvent(QMouseEvent *) override;
+    void wheelEvent(QWheelEvent *) override;
+private:
+    void sortVisible(std::span<const uint32_t> candidates);
+    void uploadScene(QRhiCommandBuffer *);
+    QRhi *owner=nullptr;
+    std::unique_ptr<QRhiBuffer> indexBuffer,uniformBuffer;
+    std::unique_ptr<QRhiTexture> texture;
+    std::unique_ptr<QRhiSampler> sampler;
+    std::unique_ptr<QRhiShaderResourceBindings> bindings;
+    std::unique_ptr<QRhiGraphicsPipeline> pipeline;
+    std::unique_ptr<sl::GpuSort> gpuSort;
+    std::unique_ptr<PreviewReadback> preview;
+    sl::TemporalVisibilityIndex temporalIndex;
+    QString sortBackend;
+    bool gpuAvailable=false, gpuActive=false, previewRequested=false;
+    bool previewDisabled=false;
+    int drawnInstances=0;
+    quint64 sceneGeneration=0;
+    double queryMs=0,sortMs=0;
+    std::vector<float> indices,halfWidths;
+    struct Key {quint32 depth,index;};
+    std::vector<Key> keys,scratch;
+    bool sourceDirty=true,sortDirty=true,failed=false;
+    GuideOverlay *overlay;
+    QPoint lastMouse;
+    bool draggingWindow=false;
+};

@@ -1,0 +1,25 @@
+#version 440
+layout(local_size_x=256) in;
+layout(std140,binding=0) uniform Params { mat4 view; uvec4 config; vec4 frame; } u;
+layout(binding=1) uniform sampler2D sourceData;
+layout(std430,binding=2) readonly buffer Candidates { uint ids[]; } inputIds;
+layout(std430,binding=3) writeonly buffer Keys { uvec2 values[]; } outputKeys;
+vec4 data(uint index) { return texelFetch(sourceData,ivec2(index%2048u,index/2048u),0); }
+void main() {
+    uint i=gl_GlobalInvocationID.x;
+    if(i>=u.config.x)return;
+    uint id=inputIds.ids[i];
+    uvec2 result=uvec2(0xffffffffu,0xffffffffu);
+    if(id<u.config.w) {
+        vec4 pt=data(id*5u), mo=data(id*5u+1u), so=data(id*5u+2u);
+        float dt=u.frame.x-pt.w;
+        // Conservative CPU temporal cutoff; padding absorbs CPU/GPU log/sqrt rounding.
+        // The rendering shader still applies the exact opacity cutoff.
+        float halfWidth=so.w>.01 && mo.w>0. ? mo.w*sqrt(2.*log(so.w/.01)) : 0.;
+        vec3 p=pt.xyz+mo.xyz*dt;
+        float depth=-(u.view[0][2]*p.x+u.view[1][2]*p.y+u.view[2][2]*p.z+u.view[3][2]);
+        if(halfWidth>0. && abs(dt)<=halfWidth+max(1e-6,halfWidth*1e-6) && depth>=.05 && !isnan(depth) && !isinf(depth))
+            result=uvec2(~floatBitsToUint(depth),id);
+    }
+    outputKeys.values[i]=result;
+}

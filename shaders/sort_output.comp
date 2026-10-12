@@ -1,0 +1,11 @@
+#version 440
+layout(local_size_x=256) in;
+layout(std140,binding=0) uniform Params { mat4 view; uvec4 config; vec4 frame; } u;
+layout(std430,binding=1) readonly buffer Keys { uvec2 values[]; } inputKeys;
+layout(std430,binding=2) writeonly buffer Indices { float values[]; } outputIndices;
+void main() {
+    uint i=gl_GlobalInvocationID.x;
+    if(i>=u.config.x)return;
+    uint id=inputKeys.values[i].y;
+    outputIndices.values[i]=id==0xffffffffu?-1.:float(id);
+}

@@ -1,0 +1,30 @@
+#version 440
+layout(local_size_x=256) in;
+layout(std140,binding=0) uniform Params { mat4 view; uvec4 config; vec4 frame; } u;
+layout(std430,binding=1) readonly buffer Histogram { uint counts[]; } hist;
+layout(std430,binding=2) writeonly buffer Prefix { uint offsets[]; } prefix;
+shared uvec2 totals[256];
+void main() {
+    uint lane=gl_LocalInvocationID.x, digit=gl_WorkGroupID.x;
+    uint chunk=(u.config.y+255u)/256u;
+    uint start=min(lane*chunk,u.config.y), end=min(start+chunk,u.config.y);
+    uvec2 sum=uvec2(0);
+    for(uint group=start;group<end;group++) {
+        sum.x+=hist.counts[digit*u.config.y+group];
+        for(uint bin=0u;bin<digit;bin++)sum.y+=hist.counts[bin*u.config.y+group];
+    }
+    totals[lane]=sum;
+    barrier();
+    // Inclusive scan of per-thread contiguous ranges. y gives preceding-bin base.
+    for(uint stride=1u;stride<256u;stride*=2u) {
+        uvec2 prev=lane>=stride?totals[lane-stride]:uvec2(0);
+        barrier();
+        totals[lane]+=prev;
+        barrier();
+    }
+    uint offset=totals[255].y+(lane>0u?totals[lane-1u].x:0u);
+    for(uint group=start;group<end;group++) {
+        prefix.offsets[digit*u.config.y+group]=offset;
+        offset+=hist.counts[digit*u.config.y+group];
+    }
+}
