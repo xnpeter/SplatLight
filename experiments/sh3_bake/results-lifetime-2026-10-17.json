@@ -1,0 +1,208 @@
+{
+  "date": "2026-10-17",
+  "source_asset": "cook_spinach_full_sh3_opt.ply",
+  "sampling": "32768 source records, mt19937 seed 20261017",
+  "metric": "Sampled per-Gaussian alpha-squared-weighted RGB, not rendered-image quality",
+  "cases": {
+    "peak-64": {
+      "window_policy": "freeze-peak",
+      "interval": [
+        0,
+        2
+      ],
+      "alpha_cutoff": 0.01,
+      "processed_gaussians": 32768,
+      "tracking": {},
+      "uncertified_weights": 1235,
+      "active_lifetime_records": 8929,
+      "active_lifetime_certified": 8641,
+      "active_lifetime_uncertified": 288,
+      "below_cutoff_entire_interval": 23839,
+      "lifetime_selected_records": 394,
+      "lifetime_quadrature_subdivisions": 64,
+      "weighted_baked_error": {
+        "alpha_squared_weighted_rgb_rmse": 0.004968508758116837,
+        "channel_alpha_squared_time_mass": 57436.641437800805,
+        "max_sampled_alpha_times_abs_error": 0.16257834233721766
+      },
+      "selected_weighted_baked_error": {
+        "alpha_squared_weighted_rgb_rmse": 0.02299678500137805,
+        "channel_alpha_squared_time_mass": 2681.0623034081063,
+        "max_sampled_alpha_times_abs_error": 0.16257834233721766
+      },
+      "weighted_mean_target_error": {
+        "alpha_squared_weighted_rgb_rmse": 0.004342652787908698,
+        "channel_alpha_squared_time_mass": 57436.641437800805,
+        "max_sampled_alpha_times_abs_error": 0.12196729073050609
+      }
+    },
+    "fit-64": {
+      "window_policy": "lifetime-fit",
+      "interval": [
+        0,
+        2
+      ],
+      "alpha_cutoff": 0.01,
+      "processed_gaussians": 32768,
+      "tracking": {},
+      "uncertified_weights": 1235,
+      "active_lifetime_records": 8929,
+      "active_lifetime_certified": 8641,
+      "active_lifetime_uncertified": 288,
+      "below_cutoff_entire_interval": 23839,
+      "lifetime_selected_records": 394,
+      "lifetime_quadrature_subdivisions": 64,
+      "weighted_baked_error": {
+        "alpha_squared_weighted_rgb_rmse": 0.004458772783783195,
+        "channel_alpha_squared_time_mass": 57436.641437800805,
+        "max_sampled_alpha_times_abs_error": 0.1217349562764307
+      },
+      "selected_weighted_baked_error": {
+        "alpha_squared_weighted_rgb_rmse": 0.02063746771325442,
+        "channel_alpha_squared_time_mass": 2681.0623034081063,
+        "max_sampled_alpha_times_abs_error": 0.1217349562764307
+      },
+      "weighted_mean_target_error": {
+        "alpha_squared_weighted_rgb_rmse": 0.004342652787908698,
+        "channel_alpha_squared_time_mass": 57436.641437800805,
+        "max_sampled_alpha_times_abs_error": 0.12196729073050609
+      }
+    },
+    "fit-256": {
+      "window_policy": "lifetime-fit",
+      "interval": [
+        0,
+        2
+      ],
+      "alpha_cutoff": 0.01,
+      "processed_gaussians": 32768,
+      "tracking": {},
+      "uncertified_weights": 1235,
+      "active_lifetime_records": 8929,
+      "active_lifetime_certified": 8641,
+      "active_lifetime_uncertified": 288,
+      "below_cutoff_entire_interval": 23839,
+      "lifetime_selected_records": 394,
+      "lifetime_quadrature_subdivisions": 256,
+      "weighted_baked_error": {
+        "alpha_squared_weighted_rgb_rmse": 0.004458771613276754,
+        "channel_alpha_squared_time_mass": 57436.64143752757,
+        "max_sampled_alpha_times_abs_error": 0.12186012865805643
+      },
+      "selected_weighted_baked_error": {
+        "alpha_squared_weighted_rgb_rmse": 0.020637462294753082,
+        "channel_alpha_squared_time_mass": 2681.0623036038182,
+        "max_sampled_alpha_times_abs_error": 0.12186012865805643
+      },
+      "weighted_mean_target_error": {
+        "alpha_squared_weighted_rgb_rmse": 0.004342652738545181,
+        "channel_alpha_squared_time_mass": 57436.64143752757,
+        "max_sampled_alpha_times_abs_error": 0.12209163791508933
+      }
+    },
+    "full-clip-peak-64": {
+      "window_policy": "freeze-peak",
+      "interval": [
+        0,
+        9.966667175292969
+      ],
+      "alpha_cutoff": 0.01,
+      "processed_gaussians": 32768,
+      "tracking": {},
+      "uncertified_weights": 1916,
+      "active_lifetime_records": 32768,
+      "active_lifetime_certified": 31700,
+      "active_lifetime_uncertified": 1068,
+      "below_cutoff_entire_interval": 0,
+      "lifetime_selected_records": 1519,
+      "lifetime_quadrature_subdivisions": 64,
+      "weighted_baked_error": {
+        "alpha_squared_weighted_rgb_rmse": 0.003423779105314981,
+        "channel_alpha_squared_time_mass": 286214.39703528455,
+        "max_sampled_alpha_times_abs_error": 0.16257224412122126
+      },
+      "selected_weighted_baked_error": {
+        "alpha_squared_weighted_rgb_rmse": 0.015907297940274324,
+        "channel_alpha_squared_time_mass": 13258.980114230832,
+        "max_sampled_alpha_times_abs_error": 0.16257224412122126
+      },
+      "weighted_mean_target_error": {
+        "alpha_squared_weighted_rgb_rmse": 0.0028238887907320433,
+        "channel_alpha_squared_time_mass": 286214.39703528455,
+        "max_sampled_alpha_times_abs_error": 0.11989240376777525
+      }
+    },
+    "full-clip-fit-64": {
+      "window_policy": "lifetime-fit",
+      "interval": [
+        0,
+        9.966667175292969
+      ],
+      "alpha_cutoff": 0.01,
+      "processed_gaussians": 32768,
+      "tracking": {
+        "completed": true,
+        "fps": 30,
+        "geometry_records": 32768,
+        "keys": 300,
+        "limitation": "Translation-only tracking on the selected geometry subset; not full-asset/object-ground-truth validation.",
+        "message": "3D Gaussian tracking completed: 300 keys. Verify the trajectory; no AI or optical flow was used.",
+        "seconds": 0.054
+      },
+      "uncertified_weights": 1916,
+      "active_lifetime_records": 32768,
+      "active_lifetime_certified": 31700,
+      "active_lifetime_uncertified": 1068,
+      "below_cutoff_entire_interval": 0,
+      "lifetime_selected_records": 1519,
+      "lifetime_quadrature_subdivisions": 64,
+      "weighted_baked_error": {
+        "alpha_squared_weighted_rgb_rmse": 0.003104768155965525,
+        "channel_alpha_squared_time_mass": 286214.39703528455,
+        "max_sampled_alpha_times_abs_error": 0.11965156168670013
+      },
+      "selected_weighted_baked_error": {
+        "alpha_squared_weighted_rgb_rmse": 0.014425133915838903,
+        "channel_alpha_squared_time_mass": 13258.980114230832,
+        "max_sampled_alpha_times_abs_error": 0.11965156168670013
+      },
+      "weighted_mean_target_error": {
+        "alpha_squared_weighted_rgb_rmse": 0.0028238887907320433,
+        "channel_alpha_squared_time_mass": 286214.39703528455,
+        "max_sampled_alpha_times_abs_error": 0.11989240376777525
+      }
+    },
+    "full-clip-fit-cutoff001": {
+      "window_policy": "lifetime-fit",
+      "interval": [
+        0,
+        9.966667175292969
+      ],
+      "alpha_cutoff": 0.001,
+      "processed_gaussians": 32768,
+      "tracking": {},
+      "uncertified_weights": 1916,
+      "active_lifetime_records": 32768,
+      "active_lifetime_certified": 31645,
+      "active_lifetime_uncertified": 1123,
+      "below_cutoff_entire_interval": 0,
+      "lifetime_selected_records": 1559,
+      "lifetime_quadrature_subdivisions": 64,
+      "weighted_baked_error": {
+        "alpha_squared_weighted_rgb_rmse": 0.00310519759323755,
+        "channel_alpha_squared_time_mass": 286233.79166124837,
+        "max_sampled_alpha_times_abs_error": 0.11965084180004132
+      },
+      "selected_weighted_baked_error": {
+        "alpha_squared_weighted_rgb_rmse": 0.014308297468459815,
+        "channel_alpha_squared_time_mass": 13481.042079761557,
+        "max_sampled_alpha_times_abs_error": 0.11965084180004132
+      },
+      "weighted_mean_target_error": {
+        "alpha_squared_weighted_rgb_rmse": 0.0028243494287157017,
+        "channel_alpha_squared_time_mass": 286233.79166124837,
+        "max_sampled_alpha_times_abs_error": 0.11989160389370991
+      }
+    }
+  }
+}

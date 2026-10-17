@@ -105,9 +105,58 @@ void trackerAndSave() {
         check(constantWindowWeights(loaded.document,p,0,2),"actual tracker output permits fixed membership bake for moving core");
     }
 }
+void lifetimes() {
+    Document doc;auto &n=doc.nodes[0];n.exposure=1;n.window.enabled=true;
+    n.window.center={};n.window.radius={1,1,1};n.setWindowKey(0);n.setWindowKey(.4);
+    n.window.center={2,0,0};n.setWindowKey(1);n.setWindowKey(2);
+    Trajectory a;a.dynamic=true;a.opacity=.9;a.sigma=.02;a.centerTime=.2;a.position={};
+    auto b=a;b.centerTime=1.2;b.position={2,0,0};
+    for(const auto &p:{a,b}) {
+        check(!constantWindowWeights(doc,p,0,2),"whole-clip check rejects handoff primitives");
+        const auto active=visibleInterval(p,0,2,.01);
+        check(active.has_value(),"handoff primitive has visible lifetime");
+        check(constantWindowWeights(doc,p,active->start,active->end),"each handoff primitive is constant during its own life");
+        near(p.alpha((active->start+active->end)*.5f),.9,1e-6,"effective lifetime centered at Gaussian peak");
+        near(p.alpha(active->start),.01,3e-6,"analytic threshold boundary");
+    }
+    auto invisible=a;invisible.centerTime=5;
+    check(!visibleInterval(invisible,0,2,.01),"no overlap with requested clip");
+    invisible=a;invisible.opacity=.005;
+    check(!visibleInterval(invisible,0,2,.01),"low peak stays below cutoff");
+    // Narrow birth: duration sampling is local to the lifetime, not clip frames.
+    a.sigma=.00001;a.centerTime=.12345;
+    const auto tiny=visibleInterval(a,0,2,.01);
+    check(tiny && temporalSamples(doc,a,*tiny,64).size()>=64,"short-lived primitive cannot fall between audit frames");
+
+    // A sweep genuinely crosses a visible lifetime. Its mean is a better constant
+    // target than peak selection, but cannot eliminate the temporal residual.
+    n.windowKeys.clear();n.window.center={};n.setWindowKey(0);n.window.center={2,0,0};n.setWindowKey(1);
+    a.position={.875,0,0};a.centerTime=.5;a.sigma=.25;
+    const auto active=visibleInterval(a,0,1,.01);
+    check(!constantWindowWeights(doc,a,active->start,active->end),"visible crossing is still not exactly bakeable");
+    const auto fit=temporalSamples(doc,a,*active,128), audit=temporalSamples(doc,a,*active,513,true);
+    const QVector3D input(.3,.4,.5);
+    const auto mean=averageTarget(input,doc,fit),peak=apply(input,doc,weights(doc,a,.5));
+    WeightedError meanError,peakError;
+    for(const auto &s:audit){auto target=apply(input,doc,s.nodeWeights);meanError.add(mean,target,s);peakError.add(peak,target,s);}
+    check(meanError.rmse()>1e-3 && meanError.rmse()<peakError.rmse(),"lifetime mean reduces but does not remove temporal error");
+    const auto dense=averageTarget(input,doc,temporalSamples(doc,a,*active,1024),false);
+    near((dense-mean).length(),0,1e-4,"time quadrature converges");
+
+    // Nonlinear serial nodes must average final colors, not each node's weights.
+    Document chain;chain.nodes[0].exposure=1;Node second;second.gamma.master=1;chain.nodes.push_back(second);
+    const std::vector<TemporalSample> states{{0,1,1,{0,0}},{1,1,1,{1,1}}};
+    const QVector3D c(.25,.25,.25);
+    const auto target=averageTarget(c,chain,states);
+    near(target.x(),(.25+std::sqrt(.5))*.5,1e-6,"average final nonlinear pipeline outputs");
+    check((target-apply(c,chain,{.5,.5})).length()>.01,"averaged masks are not equivalent");
+    Coefficients coefficients{};for(int ch=0;ch<3;ch++)coefficients[0][ch]=(.25-.5)/.28209479177387814;
+    const auto baked=Fitter(64).fitLifetime(coefficients,chain,states);
+    for(const auto &y:directions(31,.4))near((color(baked,y)-target).length(),0,2e-6,"lifetime SH fit preserves mean final color");
+}
 }
 int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
-    try {fitting();windows();trackerAndSave();std::puts("SH3 fit, Window invariance, actual tracker, project save/load: passed");return 0;}
+    try {fitting();windows();trackerAndSave();lifetimes();std::puts("SH3 fit, Window invariance, tracker, save/load, lifetime handoff and weighted fit: passed");return 0;}
     catch(const std::exception &e){std::fprintf(stderr,"%s\n",e.what());return 1;}
 }

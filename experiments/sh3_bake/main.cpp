@@ -113,6 +113,10 @@ void saveJson(const QString &path,const QJsonObject &o) {
 QJsonObject errorJson(const Error &e) {
     return {{"rmse",e.rmse()},{"max_abs",e.maximum},{"channel_samples",double(e.channels)}};
 }
+QJsonObject weightedJson(const WeightedError &e) {
+    return {{"alpha_squared_weighted_rgb_rmse",e.rmse()},
+        {"max_sampled_alpha_times_abs_error",e.maxPremultiplied},{"channel_alpha_squared_time_mass",e.mass}};
+}
 double number(const QCommandLineParser &p,const char *key,double lo,double hi) {
     bool ok=false;const double n=p.value(key).toDouble(&ok);
     if(!ok || !std::isfinite(n) || n<lo || n>hi)fail(QString("Invalid --%1").arg(key));return n;
@@ -144,7 +148,10 @@ int main(int argc,char **argv) {
         {"exposure","One-node exposure; cannot be combined with a recipe.","value","0"},
         {"gamma","SplatLight Gamma master; cannot be combined with a recipe.","value","0"},
         {"shadows","SplatLight shadows; cannot be combined with a recipe.","value","0"},
-        {"window-policy","strict: sufficient invariance certificate; freeze-peak: explicit temporal approximation.","policy","strict"},
+        {"window-policy","strict, visible-strict, freeze-peak, or lifetime-fit (explicit temporal approximation).","policy","strict"},
+        {"lifetime-audit","Compare peak freezing and chosen bake on independent alpha-squared-weighted time samples."},
+        {"alpha-cutoff","Effective visibility threshold; desktop uses 0.01.","value","0.01"},
+        {"lifetime-samples","Minimum temporal quadrature subdivisions for lifetime fit/audit.","count","64"},
         {"track","Run the existing translation tracker on sampled geometry and the selected recipe Window before baking."},
         {"track-fps","Tracker sampling frequency.","fps","30"},
         {"nonnegative","Clamp RGB below zero before grading and after reconstruction; differs from desktop signed RGB."}
@@ -155,6 +162,8 @@ int main(int argc,char **argv) {
         const int sample=integer(cli,"sample",0,100000000), seed=integer(cli,"seed",0,2147483647);
         const int fitCount=integer(cli,"directions",16,8192), validationCount=integer(cli,"validation",16,8192);
         const int timeCount=integer(cli,"time-samples",2,10001);
+        const int lifetimeCount=integer(cli,"lifetime-samples",4,4096);
+        double cutoff=number(cli,"alpha-cutoff",.000001,1);
         float start=number(cli,"start",0,100000),end=cli.isSet("end")?number(cli,"end",0,100000):0;
         QString policy=cli.value("window-policy");
         bool clamp=cli.isSet("nonnegative");
@@ -176,6 +185,7 @@ int main(int argc,char **argv) {
             if(!cli.isSet("start") && o["start"].isDouble())start=o["start"].toDouble();
             if(!cli.isSet("end") && o["end"].isDouble())end=o["end"].toDouble();
             if(!cli.isSet("window-policy") && o["windowPolicy"].isString())policy=o["windowPolicy"].toString();
+            if(!cli.isSet("alpha-cutoff") && o["alphaCutoff"].isDouble())cutoff=o["alphaCutoff"].toDouble();
             if(o.contains("colorPolicy")) {
                 if(o["colorPolicy"]=="nonnegative-before-grade-and-after-reconstruction")clamp=true;
                 else if(o["colorPolicy"]!="signed-source-rgb")fail("Unknown recipe color policy.");
@@ -187,7 +197,9 @@ int main(int argc,char **argv) {
         }
         if(!std::isfinite(start)||!std::isfinite(end)||start<0||end>100000||end<=start)
             fail("Provide valid --start/--end or a saved recipe interval.");
-        if(policy!="strict" && policy!="freeze-peak")fail("Unknown Window policy.");
+        if(policy!="strict" && policy!="freeze-peak" && policy!="visible-strict" && policy!="lifetime-fit")fail("Unknown Window policy.");
+        if(!std::isfinite(cutoff)||cutoff<.000001||cutoff>1)fail("Invalid recipe alpha cutoff.");
+        const bool lifeAudit=cli.isSet("lifetime-audit") || policy=="lifetime-fit" || policy=="visible-strict";
         Ply ply(cli.value("input"));const qint64 selected=sample?std::min(qint64(sample),ply.count):ply.count;
         std::vector<qint64> indices;
         if(selected<ply.count) {
@@ -231,7 +243,9 @@ int main(int argc,char **argv) {
             write(ply.outputHeader(selected));
         }
         Error angular,temporal,combined,viewer,selectedAngular;
+        WeightedError peakWeighted,bakedWeighted,meanWeighted,selectedPeakWeighted,selectedBakedWeighted;
         qint64 certified=0, visibleAudited=0, sourceNegative=0,selectedFrozen=0,observedVariable=0;
+        qint64 activeCount=0,activeCertified=0,weightedSelected=0;
         double maxWeightRange=0;std::vector<double> perRecord;
         QElapsedTimer timer;timer.start();
         bool hasWindows=false;
@@ -244,14 +258,50 @@ int main(int argc,char **argv) {
             const bool selectedHere=std::any_of(frozen.begin(),frozen.end(),[](float w){return w>0;});
             selectedFrozen+=selectedHere;
             const bool invariant=constantWindowWeights(doc,p,start,end);certified+=invariant;
-            auto baked=fitter.fit(a,doc,frozen,clamp);Error local;
+            const auto active=visibleInterval(p,start,end,cutoff);
+            bool activeInvariant=false;
+            if(active) {
+                activeCount++;
+                activeInvariant=invariant || constantWindowWeights(doc,p,active->start,active->end);
+                activeCertified+=activeInvariant;
+            }
+            std::vector<TemporalSample> integration;
+            if(lifeAudit && active)integration=temporalSamples(doc,p,*active,lifetimeCount);
+            const bool lifePolicy=policy=="lifetime-fit" || policy=="visible-strict";
+            auto baked=!active&&lifePolicy?a:
+                policy=="lifetime-fit"&&!integration.empty()?fitter.fitLifetime(a,doc,integration,clamp):fitter.fit(a,doc,frozen,clamp);
+            Error local;
+            // Time-integrated target is the optimum constant RGB for this sampled
+            // alpha^2 objective. It is not a claim about composited image error.
+            if(lifeAudit && active) {
+                const auto audit=temporalSamples(doc,p,*active,2*lifetimeCount+1,true);
+                bool selected=false;
+                for(const auto &s:audit)for(float w:s.nodeWeights)selected|=w>0;
+                weightedSelected+=selected;
+                for(int k=0;k<16;k++) {
+                    const auto &y=heldout[size_t(k)*heldout.size()/16];
+                    const auto c=color(a,y,clamp);
+                    const auto mean=averageTarget(c,doc,integration,clamp);
+                    const auto atPeak=nonnegative(apply(c,doc,frozen),clamp);
+                    const auto got=color(baked,y,clamp);
+                    for(const auto &s:audit) {
+                        const auto target=nonnegative(apply(c,doc,s.nodeWeights),clamp);
+                        peakWeighted.add(atPeak,target,s);bakedWeighted.add(got,target,s);meanWeighted.add(mean,target,s);
+                        if(selected){selectedPeakWeighted.add(atPeak,target,s);selectedBakedWeighted.add(got,target,s);}
+                    }
+                }
+            }
             for(const auto &y:heldout) {
                 auto raw=color(a,y);for(int ch=0;ch<3;ch++)sourceNegative+=raw[ch]<0;
-                auto target=nonnegative(apply(nonnegative(raw,clamp),doc,frozen),clamp);
+                auto target=!active&&lifePolicy?nonnegative(raw,clamp):policy=="lifetime-fit"&&!integration.empty()?
+                    averageTarget(nonnegative(raw,clamp),doc,integration,clamp):
+                    nonnegative(apply(nonnegative(raw,clamp),doc,frozen),clamp);
                 auto got=color(baked,y,clamp);angular.add(got,target);local.add(got,target);
                 if(selectedHere)selectedAngular.add(got,target);
                 // Standard-viewer comparison is separate even in signed-RGB mode.
-                viewer.add(color(baked,y,true),nonnegative(apply(nonnegative(raw,true),doc,frozen),true));
+                viewer.add(color(baked,y,true),!active&&lifePolicy?nonnegative(raw,true):policy=="lifetime-fit"&&!integration.empty()?
+                    averageTarget(nonnegative(raw,true),doc,integration,true):
+                    nonnegative(apply(nonnegative(raw,true),doc,frozen),true));
             }
             perRecord.push_back(local.rmse());
             if(hasWindows) {
@@ -282,7 +332,8 @@ int main(int argc,char **argv) {
             if(cli.isSet("output")){ply.patch(record,baked);write(record);}
             if((row+1)%10000==0)std::fprintf(stderr,"Processed %lld / %lld\n",(long long)(row+1),(long long)selected);
         }
-        const bool allowed=policy=="freeze-peak" || certified==selected;
+        const bool allowed=policy=="freeze-peak" || policy=="lifetime-fit" ||
+            (policy=="visible-strict"?activeCertified==activeCount:certified==selected);
         if(cli.isSet("output") && allowed) {
             // A full bake preserves every non-SH byte, header and opaque trailer.
             if(selected==ply.count) {
@@ -292,13 +343,24 @@ int main(int argc,char **argv) {
             if(!output.commit())fail(output.errorString());
         } else if(cli.isSet("output"))output.cancelWriting();
         std::sort(perRecord.begin(),perRecord.end());
-        QJsonObject report{{"experiment","sh3-bake-v1"},{"source",QFileInfo(cli.value("input")).absoluteFilePath()},
+        QJsonObject report{{"experiment","sh3-bake-v2-lifetime"},{"source",QFileInfo(cli.value("input")).absoluteFilePath()},
             {"source_gaussians",double(ply.count)},{"processed_gaussians",double(selected)},
             {"sample_seed",seed},{"full_asset",selected==ply.count},{"fit_directions",fitCount},{"heldout_directions",validationCount},
             {"tracking",tracking},
             {"color_policy",clamp?"nonnegative-before-grade-and-after-reconstruction":"signed-source-rgb"},
             {"window_policy",policy},{"interval",QJsonArray{start,end}},{"certified_constant_weights",double(certified)},
             {"uncertified_weights",double(selected-certified)},{"certificate_weight_tolerance",1e-6},
+            {"alpha_cutoff",cutoff},{"active_lifetime_records",double(activeCount)},
+            {"active_lifetime_certified",double(activeCertified)},{"active_lifetime_uncertified",double(activeCount-activeCertified)},
+            {"below_cutoff_entire_interval",double(selected-activeCount)},
+            {"lifetime_audit_enabled",lifeAudit},{"lifetime_quadrature_subdivisions",lifetimeCount},
+            {"lifetime_validation_subdivisions",2*lifetimeCount+1},{"lifetime_selected_records",double(weightedSelected)},
+            {"weighted_peak_reference_error",weightedJson(peakWeighted)},
+            {"weighted_baked_error",weightedJson(bakedWeighted)},
+            {"weighted_mean_target_error",weightedJson(meanWeighted)},
+            {"selected_weighted_peak_reference_error",weightedJson(selectedPeakWeighted)},
+            {"selected_weighted_baked_error",weightedJson(selectedBakedWeighted)},
+            {"angular_target",policy=="lifetime-fit"?"alpha-squared time-averaged final graded color":"peak-time graded color"},
             {"export_allowed_by_window_policy",allowed},{"output_written",cli.isSet("output")&&allowed},
             {"angular_error",errorJson(angular)},{"standard_viewer_error",errorJson(viewer)},
             {"frozen_selected_records",double(selectedFrozen)},{"frozen_selected_angular_error",errorJson(selectedAngular)},
@@ -313,6 +375,9 @@ int main(int argc,char **argv) {
                 "No angular quality gate: inspect report before using exported approximation.",
                 "Freeze-peak bakes each Gaussian's own peak-time weight; it changes temporal selection semantics.",
                 "Strict Window certificate is sufficient/conservative over entire interval, including invisible tails.",
+                "Visible-strict certifies only alpha >= cutoff, not original mathematical Gaussian tails or other viewers' thresholds.",
+                "Lifetime-fit minimizes a sampled alpha-squared per-Gaussian proxy, not full rendered-image error; temporal residual remains.",
+                "Weighted max errors and quadrature convergence are sampled, not rigorous global bounds; low-alpha bright tails can matter.",
                 "Export retains the entire source timeline; temporal certification only covers the requested interval.",
                 "Temporal validation samples alpha >= 0.01 only; cannot prove between-sample behavior.",
                 "Sample PLY is a sparse diagnostic subset, not a full-scene preview.",
@@ -321,7 +386,7 @@ int main(int argc,char **argv) {
         if(cli.isSet("save-recipe"))saveJson(cli.value("save-recipe"),{
             {"format","splatlight-sh3-experiment"},{"version",1},{"asset",QFileInfo(cli.value("input")).absoluteFilePath()},
             {"document",doc.json()},{"start",start},{"end",end},{"colorPolicy",report["color_policy"]},
-            {"windowPolicy",policy},
+            {"windowPolicy",policy},{"alphaCutoff",cutoff},
             {"note","Research recipe, not a desktop .splatlight project. CLI source required; explicit range/policy flags override saved values."}});
         std::printf("%s\n",QJsonDocument(report).toJson(QJsonDocument::Compact).constData());
         return allowed?0:2;

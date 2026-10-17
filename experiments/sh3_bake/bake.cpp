@@ -103,6 +103,55 @@ bool constantWindowWeights(const Document &doc,const Trajectory &p,float start,f
     }
     return true;
 }
+std::optional<Interval> visibleInterval(const Trajectory &p,float start,float end,double threshold) {
+    if(!(threshold>0 && threshold<=1) || !std::isfinite(start)||!std::isfinite(end)||end<start)
+        throw std::runtime_error("Invalid visibility interval/threshold.");
+    if(p.opacity<threshold)return std::nullopt;
+    if(!p.dynamic)return Interval{start,end};
+    if(!(p.sigma>0) || !std::isfinite(p.sigma))throw std::runtime_error("Invalid temporal sigma.");
+    const double half=p.sigma*std::sqrt(2*std::log(double(p.opacity)/threshold));
+    const double lo=std::max(double(start),p.centerTime-half),hi=std::min(double(end),p.centerTime+half);
+    if(hi<lo)return std::nullopt;
+    // Outward rounding keeps the sufficient certificate conservative at boundaries.
+    return Interval{std::max(start,std::nextafter(float(lo),-INFINITY)),
+                    std::min(end,std::nextafter(float(hi),INFINITY))};
+}
+std::vector<TemporalSample> temporalSamples(const Document &doc,const Trajectory &p,Interval interval,int count,bool validation) {
+    if(count<1 || count>10001 || interval.end<interval.start)throw std::runtime_error("Invalid temporal quadrature.");
+    if(interval.end==interval.start)return {};
+    std::vector<double> cuts{interval.start,interval.end};
+    for(const auto &n:doc.nodes)if(n.enabled && n.mix>0 && n.hasEnabledWindow())
+        for(int slot=0;slot<n.windowCount();slot++) {
+            const auto &keys=slot?n.extraWindows[slot-1].keys:n.windowKeys;
+            for(const auto &k:keys)if(k.time>interval.start&&k.time<interval.end)cuts.push_back(k.time);
+        }
+    std::sort(cuts.begin(),cuts.end());cuts.erase(std::unique(cuts.begin(),cuts.end()),cuts.end());
+    const double step=(double(interval.end)-interval.start)/count;
+    std::vector<TemporalSample> result;
+    for(size_t i=1;i<cuts.size();i++) {
+        const int n=std::max(1,int(std::ceil((cuts[i]-cuts[i-1])/step)));
+        const double dt=(cuts[i]-cuts[i-1])/n;
+        for(int j=0;j<n;j++) {
+            const int points=validation?2:1;
+            for(int k=0;k<points;k++) {
+                const double u=validation?(k?.7886751345948129:.2113248654051871):.5;
+                const float t=cuts[i-1]+(j+u)*dt;
+                result.push_back({t,dt/points,p.alpha(t),weights(doc,p,t)});
+            }
+        }
+    }
+    return result;
+}
+QVector3D averageTarget(QVector3D c,const Document &doc,const std::vector<TemporalSample> &samples,bool nonnegative) {
+    double sum=0;std::array<double,3> value{};
+    for(const auto &s:samples) {
+        const double w=s.measure();if(w<=0)continue;
+        const auto target=apply(c,doc,s.nodeWeights);sum+=w;
+        for(int ch=0;ch<3;ch++)value[ch]+=w*(nonnegative?std::max(0.f,target[ch]):target[ch]);
+    }
+    if(sum==0)return c;
+    return {float(value[0]/sum),float(value[1]/sum),float(value[2]/sum)};
+}
 Fitter::Fitter(int count):samples_(directions(count)) {
     // Reorthogonalized modified Gram-Schmidt: precompute R^-1 Q^T once.
     // No normal equations, per-Gaussian optimizer, or neural training.
@@ -129,10 +178,21 @@ Fitter::Fitter(int count):samples_(directions(count)) {
     }
 }
 Coefficients Fitter::fit(const Coefficients &source,const Document &doc,const std::vector<float> &w,bool nonnegative) const {
-    if(w.size()!=doc.nodes.size())throw std::runtime_error("Node/weight count mismatch.");
-    if(std::none_of(w.begin(),w.end(),[](float x){return x>0;}))return source;
+    return fitLifetime(source,doc,{{0,1,1,w}},nonnegative);
+}
+Coefficients Fitter::fitLifetime(const Coefficients &source,const Document &doc,const std::vector<TemporalSample> &states,bool nonnegative) const {
+    if(states.empty())return source;
+    bool active=false;
     bool identity=true;
-    for(size_t i=0;i<w.size();i++)identity&=w[i]<=0 || neutral(doc.nodes[i]);
+    for(const auto &s:states) {
+        if(s.nodeWeights.size()!=doc.nodes.size())throw std::runtime_error("Node/weight count mismatch.");
+        if(s.measure()<=0)continue;
+        for(size_t i=0;i<s.nodeWeights.size();i++) {
+            active|=s.nodeWeights[i]>0;
+            identity&=s.nodeWeights[i]<=0 || neutral(doc.nodes[i]);
+        }
+    }
+    if(!active)return source;
     // All normalized real SH basis functions through degree 3 have |Y| < .75.
     // Preserve neutral edits exactly unless the desktop working-range clamp may act.
     for(int ch=0;ch<3;ch++) {
@@ -142,7 +202,7 @@ Coefficients Fitter::fit(const Coefficients &source,const Document &doc,const st
     if(identity)return source;
     Coefficients result{};
     for(size_t i=0;i<samples_.size();i++) {
-        auto c=apply(color(source,samples_[i],nonnegative),doc,w);
+        auto c=averageTarget(color(source,samples_[i],nonnegative),doc,states,nonnegative);
         for(int ch=0;ch<3;ch++) {
             if(!std::isfinite(c[ch]))throw std::runtime_error("Non-finite grade output.");
             const double v=(nonnegative?std::max(0.f,c[ch]):c[ch])-.5;
@@ -161,4 +221,13 @@ void Error::add(QVector3D actual,QVector3D target) {
     }
 }
 double Error::rmse() const {return channels?std::sqrt(squared/channels):0;}
+void WeightedError::add(QVector3D actual,QVector3D target,const TemporalSample &s) {
+    for(int ch=0;ch<3;ch++) {
+        const double e=double(actual[ch])-target[ch];
+        if(!std::isfinite(e))throw std::runtime_error("Non-finite weighted error.");
+        squared+=s.measure()*e*e;mass+=s.measure();
+        maxPremultiplied=std::max(maxPremultiplied,s.alpha*std::abs(e));
+    }
+}
+double WeightedError::rmse() const {return mass?std::sqrt(squared/mass):0;}
 }

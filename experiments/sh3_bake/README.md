@@ -18,6 +18,7 @@ python3 experiments/sh3_bake/run_experiments.py \
   --binary build/app/splatlight_sh3_bake \
   --out artifacts/sh3-validation-new \
   --source /path/to/cook_spinach_full_sh3_opt.ply
+python3 experiments/sh3_bake/test_lifetime_cli.py --binary build/app/splatlight_sh3_bake
 ```
 
 Omit `--source` to run only deterministic synthetic CLI/file tests. `--out`
@@ -114,6 +115,39 @@ remains future work.
   This is explicitly a change in selection semantics. It can approximate a
   tracked edit but cannot reproduce a sweeping mask. The report compares frozen
   and actual weights/color over time.
+- `visible-strict`: use the same sufficient certificate, but only within the
+  analytic interval where `alpha(t) >= --alpha-cutoff` (default .01, matching
+  the desktop renderer's cutoff). Gaussians below cutoff throughout the clip
+  retain their original coefficients. Distinct short-lived Gaussians can replace
+  one another; their memberships need not be constant outside their own lifetimes.
+  This certifies the cutoff renderer's temporal behavior, not nonzero mathematical
+  tails or players with different thresholds. Angular nonlinear fitting is still
+  approximate.
+- `lifetime-fit`: average the **final graded RGB** over each Gaussian's effective
+  lifetime with `alpha(t)^2 dt` weights, then project the target onto SH3. This
+  approximates time-varying selection. For a single node it is equivalent to an
+  alpha-squared weighted mask average; nonlinear serial nodes require averaging
+  their final outputs instead. This proxy does not include projected footprints,
+  occlusion, or inter-Gaussian error cancellation.
+
+`--lifetime-samples 64` controls midpoint quadrature, split at Window key times.
+The weighted audit uses `2*N+1` subdivisions with two-point Gauss quadrature
+and 16 held-out directions. Each record is sampled inside its own effective
+interval, so very short lifetimes do not disappear between clip-wide frame
+samples. Integrals include bin duration `dt`; adding keys does not bias the fit.
+Use `--lifetime-audit` to measure the same weighted errors with an older policy.
+Reports separate all-record and affected-record weighted errors, angular fit
+error against the time-averaged target, and the temporal residual even before
+restricting the target to SH3. They are sampled per-Gaussian proxies, not image
+metrics or rigorous maximum-error guarantees. `alphaCutoff` is saved in recipes.
+
+```sh
+build/app/splatlight_sh3_bake \
+  --input /path/to/source.ply --recipe /path/to/tracked.recipe.json \
+  --window-policy lifetime-fit --alpha-cutoff .01 --lifetime-samples 64 \
+  --sample 32768 --output /path/to/NEW-lifetime-subset.ply \
+  --report /path/to/NEW-lifetime-report.json --save-recipe /path/to/NEW-lifetime.recipe.json
+```
 
 Strict only guards **temporal selection**, not nonlinear angular fit quality.
 The exported PLY retains the entire source animation; a shorter audit interval
@@ -141,3 +175,5 @@ also tests a nonnegative RGB convention; this exposes clamp-order differences.
 
 See [the findings](../../docs/SH3_BAKE_EXPLORATION.md) and the committed
 [measured summary](results-2026-10-17.json).
+The [lifetime follow-up](../../docs/SH3_LIFETIME_FOLLOWUP.md) corrects the overly
+conservative whole-clip Window criterion and includes full-clip sample results.
