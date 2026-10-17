@@ -132,3 +132,17 @@ qt_add_shaders(splatlight_verify "verify_shaders" PREFIX "/shaders" BASE "shader
     shaders/sort_scatter.comp shaders/sort_output.comp)
 
 # qt_add_shaders / qsb depfiles track the shared colortransform.glsl include.
+
+if(SPLATLIGHT_BUILD_SH3_EXPERIMENT)
+    qt_add_executable(splatlight_full_bake experiments/sh3_bake/full_bake.cpp experiments/sh3_bake/bake.cpp src/model.cpp src/colortransform.cpp src/project.cpp)
+    target_include_directories(splatlight_full_bake PRIVATE src experiments/sh3_bake)
+    target_link_libraries(splatlight_full_bake PRIVATE Qt6::Gui Qt6::Concurrent)
+    qt_add_executable(splatlight_render_project experiments/sh3_bake/render_project.cpp experiments/sh3_bake/verify_sh_preview.cpp experiments/sh3_bake/bake.cpp src/project.cpp src/model.cpp src/colortransform.cpp src/viewport.cpp src/renderparameters.cpp src/visibility.cpp src/gpusort.cpp src/preview.cpp src/windowgizmo.cpp src/scopes.cpp)
+    target_include_directories(splatlight_render_project PRIVATE src)
+    target_link_libraries(splatlight_render_project PRIVATE Qt6::Widgets Qt6::GuiPrivate)
+    qt_add_shaders(splatlight_render_project "render_project_shaders" PREFIX "/shaders" BASE "shaders"
+        GLSL "440" HLSL 50 MSL 12
+        FILES shaders/splat.vert shaders/splat.frag shaders/preview.vert shaders/preview.frag
+        shaders/scopes_clear.comp shaders/scopes_accumulate.comp shaders/scopes_plot.comp
+        shaders/sort_keys.comp shaders/sort_histogram.comp shaders/sort_prefix.comp shaders/sort_scatter.comp shaders/sort_output.comp)
+endif()

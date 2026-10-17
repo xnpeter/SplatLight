@@ -1,7 +1,7 @@
 # SplatLight — 原生 4D Gaussian 调色原型
 
 Qt 6 / C++20 原生桌面程序。Mac 使用 Metal，Windows 后端选用 Direct3D 12；界面不依赖浏览器。
-当前为 **SH0 / RGB 高斯** 原型，支持 FreeTimeGS 风格的 `t / t_scale / motion_0..2` 单文件动画。
+当前为 **SH0 / SH3 浮点 RGB 高斯** 原型，支持 FreeTimeGS 风格的 `t / t_scale / motion_0..2` 单文件动画。
 
 ## 在这台 Mac 上打开
 
@@ -11,7 +11,7 @@ Qt 6 / C++20 原生桌面程序。Mac 使用 Metal，Windows 后端选用 Direct
 
 ## 已实现
 
-- 浮点 RGB / SH0；时间透明度和线性运动；各向异性高斯投影与透明合成。
+- 浮点 RGB / SH0 / SH3（按视角求值后调色）；时间透明度和线性运动；各向异性高斯投影与透明合成。
 - Resolve Color 页风格布局：Viewer / Nodes、素材时间线、Primaries / Window / Tracker、Scopes。
 - 最多 16 个串行节点：前插／后插／末尾追加、复制节点、复制粘贴调色与 Window、删除、重排、改名、启停、调色复位与全局旁路；顶部节点菜单和右键菜单。
 - 节点 Effects / FX 效果库：搜索、双击或拖放 Color Space Transform；输入／输出色域与 Gamma、CAT02 白点适配、效果启停／复位／移除，支持保存和撤销。
@@ -132,7 +132,7 @@ Window 的“Center on view”按钮适合快速定位。启用 Window 后，在
 - 三维体积选区根据高斯中心计算；大高斯跨边界、头发和透明区域可能串色。跟踪在三维点云上进行，不能识别"主体是谁"，不是 AI 或 Resolve 的光流跟踪。FreeTimeGS 的单个高斯通常只存在约 1 秒且会边淡出边滑动，因此速度只用于预测，位置以模板配准为准；外观变化大时模板会自动重新锚定，这一步可能带来少量漂移。样例素材的静止区域 9 秒内平移漂移约 0.02–0.10 单位。
 - 固定空间 Window 随时间覆盖不同高斯，不能完整写入一个固定 SH0，因此只支持保存工程，不提供误导性的 Window 静态烘焙。
 - **时间索引 + CPU/GPU 自适应精确 32 bit 基数排序，GPU 渲染**。当前时间的候选少于 131,072 个时采用 CPU 排序，较多时采用 GPU compute 排序；不支持 compute 或资源分配失败会回退 CPU。编辑色轮时不重新排序，同一时间移动相机复用时间候选。没有 AI Mask 或调色曲线。
-- 当前加载器支持 binary little-endian、全 float32 顶点属性、SH0、最多 600 万高斯。明确拒绝高阶 SH，避免静默丢失数据。普通静态 SH0 PLY 也可读取。
+- 当前加载器支持 binary little-endian、全 float32 顶点属性、SH0 或完整 SH3、最多 16,777,216 个高斯（实际受显存限制）。工程保存跟踪与屏幕上限；SH3 烘焙目前使用实验工具。见 [完整菠菜素材画面对比](docs/SH3_RENDER_VALIDATION.md)。
 - Mac Metal 已用 1,802,399 个高斯的样例通过实际渲染、调色、遮罩、时间变化、旁路与工程重开检查。Windows 分支与 HLSL 着色器保留，但未在 Windows/NVIDIA 实机上验证。
 
 ## 构建

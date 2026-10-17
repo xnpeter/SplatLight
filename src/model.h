@@ -1,6 +1,7 @@
 #pragma once
 #include "colortransform.h"
 #include <optional>
+#include <array>
 #include <QVector3D>
 #include <QMatrix4x4>
 #include <QJsonObject>
@@ -31,6 +32,9 @@ struct Camera {
 struct Scene {
     QString path;
     std::vector<Splat> splats;
+    // Channel-major: 15 higher SH coefficients + one padding float per channel.
+    std::vector<std::array<float,48>> shRest;
+    int shDegree = 0;
     Camera camera;
     float fps = 30, duration = 10;
     bool dynamic = false;

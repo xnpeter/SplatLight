@@ -37,6 +37,8 @@ int main(int argc,char **argv) {
         check(sl::ProjectCodec::decode(QJsonDocument(noTag).toJson(),path).document.json()==oldDocument.json(),"missing color tag is legacy");
         const auto moved=sl::ProjectCodec::decode(bytes,temporary.path()+"/relocated/grade.splatlight");
         check(moved.assetPath==QDir::cleanPath(QDir(temporary.path()+"/relocated").absoluteFilePath(root["asset"].toString())),"resolve relative to project file");
+        check(project.maxSigma==.06f,"legacy project defaults to web-compatible 6 percent screen limit");
+        project.maxSigma=.025f;
         project.assetPath=temporary.path()+"/素材 asset.ply";
         auto &node=project.document.nodes[1];sl::WindowSlot slot;slot.window.shape=sl::WindowShape::Box;
         slot.window.enabled=true;slot.window.featherOut=.4f;node.extraWindows.push_back(slot);node.selectedWindow=1;
@@ -44,17 +46,18 @@ int main(int argc,char **argv) {
         sl::ProjectCodec::save(path,project);
         const auto restored=sl::ProjectCodec::load(path);
         check(restored.document.json()==project.document.json(),"multi-window and animation roundtrip");
+        check(restored.maxSigma==project.maxSigma,"screen limit roundtrip");
         check(restored.camera.json()==project.camera.json(),"camera roundtrip");
         check(restored.assetPath==project.assetPath,"unicode asset roundtrip");
         const auto encoded=QJsonDocument::fromJson(sl::ProjectCodec::encode(project,path)).object();
         check(encoded["asset"].toString()=="素材 asset.ply","save relative asset");
-        check(encoded["version"].toInt()==2&&encoded["colorModel"]=="training-rgb-sh0","migrate file version without changing source color interpretation");
+        check(encoded["version"].toInt()==3&&encoded["colorModel"]=="training-rgb-sh","migrate file version without changing source color interpretation");
         // Future/invalid semantics must fail rather than be reinterpreted as a legacy grade.
         for(const auto value:{QJsonValue("linear-rec709"),QJsonValue(""),QJsonValue(QJsonValue::Null)}) {
             auto invalid=root;invalid["colorModel"]=value;
             rejected([&]{sl::ProjectCodec::decode(QJsonDocument(invalid).toJson(),path);},"unknown color model rejected");
         }
-        for(const auto value:{QJsonValue(3),QJsonValue(1.5),QJsonValue("1")}) {
+        for(const auto value:{QJsonValue(4),QJsonValue(1.5),QJsonValue("1")}) {
             auto invalid=root;invalid["version"]=value;
             rejected([&]{sl::ProjectCodec::decode(QJsonDocument(invalid).toJson(),path);},"invalid version rejected");
         }

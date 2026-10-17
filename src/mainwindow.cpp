@@ -103,7 +103,7 @@ MainWindow::MainWindow() {
 void MainWindow::buildUi() {
     auto file=menuBar()->addMenu("文件");
     auto open=file->addAction("打开 PLY…");open->setShortcut(QKeySequence::Open);
-    connect(open,&QAction::triggered,this,[this]{if(!confirmDiscard())return;auto p=QFileDialog::getOpenFileName(this,"打开 SH0 Gaussian PLY",{},"Gaussian PLY (*.ply)");if(!p.isEmpty())openAsset(p);});
+    connect(open,&QAction::triggered,this,[this]{if(!confirmDiscard())return;auto p=QFileDialog::getOpenFileName(this,"打开 Gaussian PLY（SH0 / SH3）",{},"Gaussian PLY (*.ply)");if(!p.isEmpty())openAsset(p);});
     auto openProject=file->addAction("打开工程…");connect(openProject,&QAction::triggered,this,[this]{if(!confirmDiscard())return;auto p=QFileDialog::getOpenFileName(this,"打开 SplatLight 工程",{},"SplatLight (*.splatlight)");if(!p.isEmpty())loadProject(p);});
     auto save=file->addAction("保存工程");save->setShortcut(QKeySequence::Save);connect(save,&QAction::triggered,this,[this]{saveProject();});
     auto saveAs=file->addAction("工程另存为…");saveAs->setShortcut(QKeySequence::SaveAs);connect(saveAs,&QAction::triggered,this,[this]{saveProject(true);});
@@ -111,7 +111,7 @@ void MainWindow::buildUi() {
     auto edit=menuBar()->addMenu("编辑");auto undoAction=edit->addAction("撤销");undoAction->setShortcut(QKeySequence::Undo);connect(undoAction,&QAction::triggered,this,[this]{undo(-1);});
     auto redo=edit->addAction("重做");redo->setShortcut(QKeySequence::Redo);connect(redo,&QAction::triggered,this,[this]{undo(1);});
     auto help=menuBar()->addMenu("帮助");connect(help->addAction("操作与原型边界"),&QAction::triggered,this,[this]{QMessageBox::information(this,"SplatLight 0.1",QString::fromUtf8(
-        "左拖：旋转相机；右拖或 Shift 拖：平移；滚轮：推拉。\n拖 Window 中心十字或 Alt+左拖：移动 Window；Alt+滚轮：缩放。\nSpace：播放；左右方向键：逐帧；Shift+D：旁路；Shift+H：遮罩预览；F：重置相机。\n节点菜单列出所有节点操作与快捷键；右键节点打开菜单，双击改名。色轮双击：复位偏色；Shift：精调。\n\n这是高斯级 RGB 调色原型，LGG 使用自己的明确数学定义，不等同于 Resolve 的数值。\n素材保持训练 RGB 编码；尚未接入 OCIO、HDR 或显示器校准。\n三维 Window 保存在工程中。只有不含有效 Window 的全局调色可烘焙为固定 SH0。\n最多 16 个串行节点；暂不支持并行、图层混合、Outside、Splitter/Combiner 节点。\n拖动节点只调整布局；用处理顺序菜单改变串行顺序。复制与粘贴含 Window 及跟踪数据；仅粘贴颜色可保留目标跟踪。\n常用快捷键参考 Resolve Color 页；尚非完整功能或行为复刻。当前只有一个节点树，Alt+D 与 Shift+D 均旁路调色，保留单节点启停状态。输入文字或数值时不触发节点快捷键。Mac Metal 为首测目标；Windows D3D12 需实机验证。"));});
+        "左拖：旋转相机；右拖或 Shift 拖：平移；滚轮：推拉。\n拖 Window 中心十字或 Alt+左拖：移动 Window；Alt+滚轮：缩放。\nSpace：播放；左右方向键：逐帧；Shift+D：旁路；Shift+H：遮罩预览；F：重置相机。\n节点菜单列出所有节点操作与快捷键；右键节点打开菜单，双击改名。色轮双击：复位偏色；Shift：精调。\n\n这是高斯级 RGB 调色原型，LGG 使用自己的明确数学定义，不等同于 Resolve 的数值。\n素材保持训练 RGB 编码；尚未接入 OCIO、HDR 或显示器校准。\nSH0 / SH3 预览支持三维 Window，轨迹和屏幕上限保存在工程中。内置 PLY 导出目前支持无 Window 的 SH0；SH3 拟合烘焙仍在实验工具中。\n最多 16 个串行节点；暂不支持并行、图层混合、Outside、Splitter/Combiner 节点。\n拖动节点只调整布局；用处理顺序菜单改变串行顺序。复制与粘贴含 Window 及跟踪数据；仅粘贴颜色可保留目标跟踪。\n常用快捷键参考 Resolve Color 页；尚非完整功能或行为复刻。当前只有一个节点树，Alt+D 与 Shift+D 均旁路调色，保留单节点启停状态。输入文字或数值时不触发节点快捷键。Mac Metal 为首测目标；Windows D3D12 需实机验证。"));});
     auto central=new QWidget;setCentralWidget(central);auto root=panel(central);
     auto top=bar(root,33);auto import=button("▣  Media Pool");connect(import,&QPushButton::clicked,open,&QAction::trigger);top->addWidget(import);
     auto projects=button("Open Project");connect(projects,&QPushButton::clicked,openProject,&QAction::trigger);top->addWidget(projects);
@@ -121,9 +121,10 @@ void MainWindow::buildUi() {
     auto split=new QSplitter(Qt::Horizontal);split->setHandleWidth(2);root->addWidget(split,1);
     auto viewerPanel=new QWidget;auto vl=panel(viewerPanel);auto meta=bar(vl,26);
     auto reset=button("Fit  ⌖");reset->setToolTip("重置机位 F");meta->addWidget(reset);assetLabel=new QLabel;assetLabel->setAlignment(Qt::AlignCenter);assetLabel->setStyleSheet("font-size:11px;");meta->addWidget(assetLabel,1);
-    auto giantFilter=new QCheckBox("Filter");giantFilter->setChecked(true);giantFilter->setToolTip("预览巨点过滤：隐藏投影标准差超过画面高度 6% 的高斯。会隐藏合法大高斯，不写入 PLY。");meta->addWidget(giantFilter);
+    screenLimit=new QDoubleSpinBox;screenLimit->setObjectName("screenLimit");screenLimit->setRange(0,100);screenLimit->setDecimals(1);screenLimit->setSingleStep(1);screenLimit->setValue(6);screenLimit->setPrefix("屏幕上限 ");screenLimit->setSuffix("%");screenLimit->setSpecialValueText("屏幕上限：关闭");screenLimit->setFixedWidth(140);
+    screenLimit->setToolTip("按投影标准差过滤近相机遮挡高斯，默认 6%，与 webrender 一致。0 为关闭。仅影响预览，保存在工程中；不删除 PLY 中的高斯。");meta->addWidget(screenLimit);
     view=new Viewport;view->document=&doc;vl->addWidget(new ViewerMatte(view),1);connect(reset,&QPushButton::clicked,view,&Viewport::resetCamera);
-    connect(giantFilter,&QCheckBox::toggled,this,[this](bool on){view->maxSigma=on?.06f:0;view->invalidate();});
+    connect(screenLimit,qOverload<double>(&QDoubleSpinBox::valueChanged),this,[this](double value){view->maxSigma=float(value*.01);view->invalidate();if(!loading&&!updating){dirty=true;updateTitle();}});
     scrubber=new ViewerScrubber;vl->addWidget(scrubber);connect(scrubber,&ViewerScrubber::seek,this,[this](float t){setPlaying(false);setTime(t);});
     auto transport=bar(vl,31);bypassButton=button("◐");bypassButton->setToolTip("旁路全部调色 Shift+D");bypassButton->setCheckable(true);transport->addWidget(bypassButton);
     connect(bypassButton,&QPushButton::toggled,this,[this](bool x){if(!updating){doc.bypass=x;refreshNodeActions();view->invalidate();}});transport->addStretch();
@@ -207,7 +208,7 @@ void MainWindow::buildUi() {
     for(int k:{5,6,1,2})basicTop->addWidget(primaryControls[k],1);
     auto detail=new ParameterControl("Mid/Detail",-100,100,.5);detail->setEnabled(false);detail->setObjectName("unsupportedDetail");
     detail->setCompactLayout();
-    detail->setToolTip("尚不支持：Midtone Detail 需要邻域或图像空间局部对比度滤波，当前逐高斯 SH0 调色无法正确实现。");basicTop->addWidget(detail,1);
+    detail->setToolTip("尚不支持：Midtone Detail 需要邻域或图像空间局部对比度滤波，当前逐高斯调色无法正确实现。");basicTop->addWidget(detail,1);
     auto wheelRow=new QHBoxLayout;wheelRow->setContentsMargins(8,2,8,3);wheelRow->setSpacing(10);gl->addLayout(wheelRow,1);
     const QStringList names={"Lift","Gamma","Gain","Offset"};const QStringList channelColors={"#dedede","#e54c4c","#42c362","#477be6"};
     for(int k=0;k<4;k++) {
@@ -222,7 +223,7 @@ void MainWindow::buildUi() {
         connect(w,&ColorWheel::resetRequested,this,[this,get]{flushHistory();get()=sl::Wheel{};edited();flushHistory();refresh();});
     }
     auto basicBottom=bar(gl,29);for(int k:{7,8,9,3,10,11})basicBottom->addWidget(primaryControls[k],1);
-    auto extra=bar(gl,29);extra->addWidget(primaryControls[0]);extra->addWidget(primaryControls[4]);extra->addStretch();extra->addWidget(caption("SOURCE RGB / SH0"));paletteStack->addWidget(grading);
+    auto extra=bar(gl,29);extra->addWidget(primaryControls[0]);extra->addWidget(primaryControls[4]);extra->addStretch();extra->addWidget(caption("SOURCE RGB / SH0 + SH3"));paletteStack->addWidget(grading);
     auto windowTab=new QWidget;auto wl=panel(windowTab);auto shapes=bar(wl,29);windowToolbar=shapes->parentWidget();
     const QStringList shapeNames={"Ellipsoid","Box","Cylinder"};
     const QStringList shapeTips={"椭球 Window：Size X/Y/Z 为局部各轴半径", "长方体 Window：Size X/Y/Z 为局部各轴半边长", "椭圆柱 Window：Size X/Y 为截面半径，Size Z 为沿局部 Z 轴的半高"};
@@ -559,8 +560,9 @@ void MainWindow::setTime(float t){if(!view->scene)return;if(tracking&&(view->doc
 }
 void MainWindow::setPlaying(bool b){if(b && (!view->scene || view->scene->duration<=0 || loading || tracking))return;if(b){playStart=doc.time;playbackClock.restart();playback.start();}else playback.stop();playButton->setText(b?"Ⅱ":"▶");}
 void MainWindow::updateTitle(){auto title=projectPath.isEmpty()?"Untitled":QFileInfo(projectPath).completeBaseName();setWindowTitle(QString("SplatLight%1 — %2").arg(dirty?" *":"").arg(title));projectLabel->setText(title+(dirty?"  •":""));}
-void MainWindow::applyScene(std::shared_ptr<sl::Scene> s){++revision;++trackingSession;if(trackCancel)trackCancel->store(true);trackCancel.reset();tracking=false;view->document=&doc;trackerGraph->document=&doc;view->windowEditingEnabled=true;trackerGraph->tracking=false;doc=sl::Document{};view->setScene(s);graph->resetLayout();projectPath.clear();dirty=false;history={doc.json()};historyIndex=0;historyTimer.stop();assetLabel->setText(s->path.isEmpty()?"DEMO / RGB COLOR FIELD":QFileInfo(s->path).fileName());setTime(0);refresh();}
+void MainWindow::applyScene(std::shared_ptr<sl::Scene> s){++revision;++trackingSession;if(trackCancel)trackCancel->store(true);trackCancel.reset();tracking=false;view->document=&doc;trackerGraph->document=&doc;view->windowEditingEnabled=true;trackerGraph->tracking=false;doc=sl::Document{};view->setScene(s);view->maxSigma=.06f;{QSignalBlocker block(screenLimit);screenLimit->setValue(6);}graph->resetLayout();projectPath.clear();dirty=false;history={doc.json()};historyIndex=0;historyTimer.stop();assetLabel->setText(s->path.isEmpty()?"DEMO / RGB COLOR FIELD":QFileInfo(s->path).fileName());setTime(0);refresh();}
 void MainWindow::openAsset(QString path) {
+    if(path.endsWith(".splatlight",Qt::CaseInsensitive)){loadProject(path);return;}
     loadScene(std::move(path));
 }
 void MainWindow::loadScene(QString path, std::optional<sl::Project> project, QString projectFile) {
@@ -571,8 +573,8 @@ void MainWindow::loadScene(QString path, std::optional<sl::Project> project, QSt
     connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,project=std::move(project),projectFile=std::move(projectFile)]{
         loading=false;try {auto s=watcher->result();
             applyScene(s);
-            if(project){doc=project->document;view->camera=project->camera;projectPath=projectFile;history={doc.json()};historyIndex=0;setTime(doc.time);refresh();}
-            statusLabel->setText(QString("载入 %1 个高斯 · %2 fps · %3 s%4").arg(QLocale().toString(qint64(s->splats.size()))).arg(s->fps).arg(s->duration,0,'f',2).arg(s->rejected?QString(" · 已隔离 %1 个无效记录").arg(s->rejected):""));
+            if(project){doc=project->document;view->camera=project->camera;view->maxSigma=project->maxSigma;{QSignalBlocker block(screenLimit);screenLimit->setValue(project->maxSigma*100);}projectPath=projectFile;history={doc.json()};historyIndex=0;setTime(doc.time);refresh();}
+            statusLabel->setText(QString("载入 %1 个高斯 · %2 fps · %3 s%4 · SH%5").arg(QLocale().toString(qint64(s->splats.size()))).arg(s->fps).arg(s->duration,0,'f',2).arg(s->rejected?QString(" · 已隔离 %1 个无效记录").arg(s->rejected):"").arg(s->shDegree));
             if(!smokeDirectory.isEmpty())runSmokeTest(smokeDirectory);
         }catch(const std::exception &e){statusLabel->setText("载入失败");if(!smokeDirectory.isEmpty()){qCritical("%s",e.what());qApp->exit(1);}else QMessageBox::critical(this,"无法载入",QString::fromUtf8(e.what()));}
         watcher->deleteLater();
@@ -584,7 +586,7 @@ void MainWindow::closeEvent(QCloseEvent *e){if(confirmDiscard()){if(trackCancel)
 bool MainWindow::saveProject(bool choose) {
     if(!view->scene || view->scene->path.isEmpty()){QMessageBox::information(this,"保存工程","请先打开一个实际 PLY 素材。");return false;}
     QString path=projectPath;if(path.isEmpty()||choose)path=QFileDialog::getSaveFileName(this,"保存 SplatLight 工程",projectPath,"SplatLight (*.splatlight)");if(path.isEmpty())return false;if(!path.endsWith(".splatlight"))path+=".splatlight";
-    try {sl::ProjectCodec::save(path,{doc,view->camera,view->scene->path});}
+    try {sl::ProjectCodec::save(path,{doc,view->camera,view->scene->path,view->maxSigma});}
     catch(const std::exception &e){QMessageBox::critical(this,"保存失败",QString::fromUtf8(e.what()));return false;}
     projectPath=path;dirty=false;updateTitle();statusLabel->setText("工程已保存，原始 PLY 未修改。");return true;
 }
@@ -597,6 +599,7 @@ void MainWindow::loadProject(QString path) {
     }catch(const std::exception &e){QMessageBox::critical(this,"打开失败",QString::fromUtf8(e.what()));}
 }
 void MainWindow::bakePly() {
+    if(view->scene && view->scene->shDegree>0){QMessageBox::information(this,"SH3 拟合烘焙","SH3 的角度与时间拟合仍在实验工具中。请保存工程以保留 Window、轨迹和固定调色。内置导出暂不支持 SH3。");return;}
     if(!sl::canBake(doc)){QMessageBox::information(this,"Window 请保存为工程","当前启用的三维 Window 随高斯运动改变选区，不能准确写入固定 SH0。\n请保存工程，或关闭 Window 后烘焙全局颜色。");return;}
     if(view->scene->path.isEmpty())return;
     auto path=QFileDialog::getSaveFileName(this,"烘焙到新 PLY",QFileInfo(view->scene->path).absolutePath()+"/graded.ply","PLY (*.ply)");if(path.isEmpty())return;if(!path.endsWith(".ply"))path+=".ply";

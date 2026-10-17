@@ -53,8 +53,8 @@ struct Fixture {
     QByteArray bytes;
     qsizetype offset = 0;
     int stride = 0;
-    Fixture(bool higherSH = false) {
-        if (higherSH) fields << "f_rest_0";
+    Fixture(int restCount = 0) {
+        for(int k=restCount-1;k>=0;k--)fields << QString("f_rest_%1").arg(k);
         bytes = "ply\nformat binary_little_endian 1.0\ncomment test fixture\nelement vertex 2\n";
         for (const auto &field : fields) bytes += "property float32 " + field.toUtf8() + '\n';
         bytes += "end_header\n";
@@ -63,6 +63,7 @@ struct Fixture {
         for (int row = 0; row < 2; ++row) {
             for (const auto &field : fields) {
                 float v = 0;
+                if(field.startsWith("f_rest_"))v=(field.mid(7).toInt()+1)*.0125f*(row?-1:1);
                 if (field == "x") v = row ? -2.f : 1.f;
                 if (field == "y") v = 2;
                 if (field == "z") v = 3;
@@ -585,6 +586,16 @@ void fileTests(const QString &directory) {
     write(source, fixture.bytes);
     auto scene = sl::loadPly(source);
     check(scene->splats.size() == 2 && scene->dynamic && scene->rejected == 0, "parse dynamic SH0 PLY");
+    check(scene->shDegree==0 && scene->shRest.empty(),"SH0 avoids higher coefficient storage");
+    Fixture sh3(45);const QString sh3Path=directory+"/sh3.ply";write(sh3Path,sh3.bytes);
+    auto higher=sl::loadPly(sh3Path);check(higher->shDegree==3&&higher->shRest.size()==2,"load complete SH3");
+    for(int row=0;row<2;row++)for(int channel=0;channel<3;channel++){
+        for(int k=0;k<15;k++)near(higher->shRest[row][channel*16+k],(channel*15+k+1)*.0125f*(row?-1:1),"reordered SH coefficient channel layout");
+        near(higher->shRest[row][channel*16+15],0,"SH padding is zero");
+    }
+    bool dcOnlyRejected=false;try{sl::exportPly(*higher,sl::Document{},directory+"/bad-sh3.ply");}catch(const std::exception &){dcOnlyRejected=true;}
+    check(dcOnlyRejected,"SH3 cannot accidentally use DC-only exporter");
+
     check(scene->properties == fixture.fields && scene->stride == fixture.stride && scene->dataOffset == fixture.offset, "property layout retained");
     const auto &s = scene->splats[0];
     near(QVector3D(s.color[0],s.color[1],s.color[2]), {-.2f,.6f,1.7f}, "SH0 decode is float and unclamped");

@@ -1,4 +1,5 @@
 #include "model.h"
+#include <QSet>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -512,10 +513,11 @@ std::shared_ptr<Scene> loadPly(const QString &path) {
     QFile f(path);if(!f.open(QIODevice::ReadOnly))fail(f.errorString());
     if(f.readLine().trimmed()!="ply")fail("Not a PLY file.");
     auto s=std::make_shared<Scene>();s->path=QFileInfo(path).absoluteFilePath();
-    qint64 count=0;bool vertex=false,ended=false,little=false;int lines=0;
+    qint64 count=0;bool vertex=false,ended=false,little=false;int lines=0;QJsonObject headerMetadata;
     while(!f.atEnd() && ++lines<10000) {
         auto line=f.readLine().trimmed();auto parts=line.simplified().split(' ');
         if(line=="end_header"){ended=true;break;}
+        if(parts.value(0)=="comment" && (parts.value(1)=="source_fps" || parts.value(1)=="clip_seconds"))headerMetadata[QString::fromLatin1(parts[1])]=parts.value(2).toDouble();
         if(parts.value(0)=="format")little=parts.value(1)=="binary_little_endian";
         if(parts.value(0)=="element") {
             if(parts.value(1)!="vertex" && parts.value(2).toLongLong()>0)fail("Only vertex-only PLY is supported.");
@@ -526,8 +528,11 @@ std::shared_ptr<Scene> loadPly(const QString &path) {
             s->properties<<QString::fromLatin1(parts[2]);
         }
     }
-    if(!ended || !little || count<=0 || count>6000000)fail("Supported: binary little-endian float32 PLY, 1–6 million Gaussians.");
-    if(s->properties.filter("f_rest_").size())fail("This RGB prototype accepts SH0 only. Export an SH0 asset explicitly first.");
+    if(!ended || !little || count<=0 || count>16777216)fail("Supported: binary little-endian float32 PLY, 1–16,777,216 Gaussians.");
+    const int restCount=s->properties.filter("f_rest_").size();
+    if(restCount!=0 && restCount!=45)fail("Supported SH degrees: 0 or complete degree 3 (45 higher coefficients).");
+    s->shDegree=restCount?3:0;
+    if(QSet<QString>(s->properties.begin(),s->properties.end()).size()!=s->properties.size())fail("Duplicate PLY properties.");
     auto prop=[&](const QString &k){int i=s->properties.indexOf(k);if(i<0)fail("Missing PLY property: "+k);return i;};
     int px=prop("x"),py=prop("y"),pz=prop("z"),dc[3],sc[3],rot[4],op=prop("opacity");
     for(int k=0;k<3;k++){dc[k]=prop(QString("f_dc_%1").arg(k));sc[k]=prop(QString("scale_%1").arg(k));}
@@ -536,7 +541,8 @@ std::shared_ptr<Scene> loadPly(const QString &path) {
     if(s->dynamic){t=prop("t");ts=prop("t_scale");for(int k=0;k<3;k++)motion[k]=prop(QString("motion_%1").arg(k));}
     s->dataOffset=f.pos();s->stride=s->properties.size()*4;
     if(s->stride<=0 || s->stride>4096 || f.size()-s->dataOffset<count*s->stride)fail("Truncated or invalid PLY payload.");
-    s->splats.resize(size_t(count));
+    int rest[45];if(restCount)for(int k=0;k<45;k++)rest[k]=prop(QString("f_rest_%1").arg(k));
+    s->splats.resize(size_t(count));if(restCount)s->shRest.resize(size_t(count));
     for(qint64 base=0;base<count;base+=16384) {
         qint64 n=std::min(qint64(16384),count-base);auto data=f.read(n*s->stride);
         if(data.size()!=n*s->stride)fail("PLY read interrupted.");
@@ -553,12 +559,13 @@ std::shared_ptr<Scene> loadPly(const QString &path) {
             if(norm<1e-12f) {a.rotation[0]=1;for(int k=1;k<4;k++)a.rotation[k]=0;}
             else {for(auto &v:a.rotation)v/=std::sqrt(norm);}
             for(int k=0;k<20;k++)if(!std::isfinite(reinterpret_cast<const float*>(&a)[k]))valid=false;
+            if(restCount){auto &sh=s->shRest[base+j];for(int c=0;c<3;c++)for(int k=0;k<15;k++){float v=get(rest[c*15+k]);sh[c*16+k]=v;if(!std::isfinite(v))valid=false;}if(!valid)sh={};}
             if(!valid){a={};a.rotation[0]=1;a.motionSigma[3]=1;++s->rejected;}
         }
     }
     QFile side(QFileInfo(path).absolutePath()+"/"+QFileInfo(path).completeBaseName()+".4dv.json");
-    QJsonObject metadata;if(side.open(QIODevice::ReadOnly))metadata=QJsonDocument::fromJson(side.readAll()).object();
-    s->fps=number(metadata,"source_fps",30,1,240);s->duration=number(metadata,"clip_seconds",s->dynamic?10:0,0,86400);
+    QJsonObject metadata=headerMetadata;if(side.open(QIODevice::ReadOnly))metadata=QJsonDocument::fromJson(side.readAll()).object();
+    s->fps=number(metadata,"source_fps",30,1,240);s->duration=number(metadata,"clip_seconds",s->dynamic?number(headerMetadata,"clip_seconds",10,0,86400):0,0,86400);
     if(metadata.contains("view"))s->camera=Camera::fromJson(metadata["view"].toObject());
     else {
         QVector3D mean;double total=0;for(size_t i=0;i<s->splats.size();i+=97){auto &a=s->splats[i];float w=a.scaleOpacity[3];mean+=QVector3D(a.posTime[0],a.posTime[1],a.posTime[2])*w;total+=w;}
@@ -580,6 +587,7 @@ bool canBake(const Document &d) {
     if(d.bypass)return true;for(auto &n:d.nodes)if(n.enabled && n.mix>0 && n.hasEnabledWindow())return false;return true;
 }
 void exportPly(const Scene &s,const Document &d,const QString &path) {
+    if(s.shDegree>0)fail("SH3 requires angular fitting. Use the SH3 bake experiment; DC-only export is disabled.");
     if(s.rejected>0)fail("This scene contains invalid source records. Repair them before baking.");
     if(!canBake(d))fail("Window effects depend on time. Save the project instead; PLY bake supports global nodes only.");
     if(s.path.isEmpty())fail("Demo scene cannot be exported.");

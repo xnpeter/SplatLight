@@ -23,6 +23,8 @@ layout(std140,binding=0) uniform Params {
     GradeNode nodes[16];
 } u;
 layout(binding=1) uniform sampler2D sourceData;
+layout(binding=3) uniform sampler2D shData;
+layout(std140,binding=4) uniform ShView { vec4 eyeDegree; } sh;
 struct ColorTransformGpu { vec4 state; mat4 matrix; };
 layout(std140,binding=2) uniform ColorTransforms { ColorTransformGpu nodes[16]; } cst;
 #include "colortransform.glsl"
@@ -36,7 +38,18 @@ vec3 applyCst(vec3 rgb,int index) {
     linear=clamp(mat3(effect.matrix)*linear,vec3(-60000),vec3(60000));
     return clamp(vec3(cstEncode(linear.r,outputTransfer),cstEncode(linear.g,outputTransfer),cstEncode(linear.b,outputTransfer)),vec3(-60000),vec3(60000));
 }
-vec4 data(int index) { return texelFetch(sourceData,ivec2(index%2048,index/2048),0); }
+vec4 data(int index) { return texelFetch(sourceData,ivec2(index%textureSize(sourceData,0).x,index/textureSize(sourceData,0).x),0); }
+vec4 shFetch(int index) { int width=textureSize(shData,0).x; return texelFetch(shData,ivec2(index%width,index/width),0); }
+vec3 higherSH(int id,vec3 d) {
+    float x=d.x,y=d.y,z=d.z,xx=x*x,yy=y*y,zz=z*z;
+    vec4 b0=vec4(-.4886025119029199*y,.4886025119029199*z,-.4886025119029199*x,1.0925484305920792*x*y);
+    vec4 b1=vec4(-1.0925484305920792*y*z,.31539156525252005*(2.*zz-xx-yy),-1.0925484305920792*x*z,.5462742152960396*(xx-yy));
+    vec4 b2=vec4(-.5900435899266435*y*(3.*xx-yy),2.890611442640554*x*y*z,-.4570457994644658*y*(4.*zz-xx-yy),.3731763325901154*z*(2.*zz-3.*xx-3.*yy));
+    vec4 b3=vec4(-.4570457994644658*x*(4.*zz-xx-yy),1.445305721320277*z*(xx-yy),-.5900435899266435*x*(xx-3.*yy),0.);
+    vec3 result;
+    for(int c=0;c<3;c++){int a=id*12+c*4;result[c]=dot(shFetch(a),b0)+dot(shFetch(a+1),b1)+dot(shFetch(a+2),b2)+dot(shFetch(a+3),b3);}
+    return result;
+}
 float windowWeight(WindowGpu window,vec3 p) {
     if(window.state.x<.5) return 1.;
     vec3 localPoint=(window.worldToWindow*vec4(p,1)).xyz;
@@ -101,6 +114,7 @@ void main() {
     float alpha=so.w*exp(-.5*v*v);
     vec4 camera=u.view*vec4(p,1);
     if(alpha<.01 || camera.z>-.05) return;
+    if(sh.eyeDegree.w>0.)rgb+=higherSH(int(splatIndex),normalize(p-sh.eyeDegree.xyz));
     float w=q.x,x=q.y,y=q.z,z=q.w;
     mat3 R=mat3(1.-2.*(y*y+z*z),2.*(x*y+w*z),2.*(x*z-w*y),
                 2.*(x*y-w*z),1.-2.*(x*x+z*z),2.*(y*z+w*x),

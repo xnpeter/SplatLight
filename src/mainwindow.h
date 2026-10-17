@@ -61,6 +61,7 @@ private:
     sl::Node &node(){return doc.nodes[doc.selected];}
     sl::Document doc,trackingDocument;
     Viewport *view;
+    QDoubleSpinBox *screenLimit;
     NodeGraph *graph;
     ScopesWidget *scopes;
     ClipTimeline *clipTimeline;

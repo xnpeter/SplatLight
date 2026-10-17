@@ -15,7 +15,7 @@
 | 色彩管理系统（CST 节点，不做全局色管） | 源 RGB 编码未知，Primary 是既有数学定义 | 稳定节点 ID、节点类型、版本迁移；显式输入／输出原色和传递函数；CPU/GPU 一致性 |
 | 示波器改进 | 已有五种类型、各格独立菜单和标题；尚无浮动面板，样式需改 | 独立 ScopesPanel 的 dock/float 生命周期，共享一次统计；圆形矢量网格、连续直方图展示 |
 | 对比度等参数交互修正 | 拖动和单次撤销已有 | 明确控件 UI 默认值、标签与数值靠近、双击复位及撤销测试；本阶段交付 |
-| 静态 3DGS：PLY/SOG/LCC2 | 静态 SH0 PLY 已支持；高阶 SH 与新容器未支持 | 分开解码格式、运动模型、SH 阶数和驻留／LOD 能力；不得静默丢弃 SH |
+| 静态 3DGS：PLY/SOG/LCC2 | 静态 SH0 / SH3 PLY 已支持；SH1/2 与新容器未支持 | 分开解码格式、运动模型、SH 阶数和驻留／LOD 能力；不得静默丢弃 SH |
 | Magic Mask 式选区 | 当前仅几何 Window 与三维跟踪 | 独立 selection asset 与 Mask(g,t) 权重；资产身份、时间语义、取消与过期防护；先小样研究 |
 | 并行节点、alpha式选区与 Window 组合 | 仅串行；多个 Window 当前取 max 并集 | Color/Mask 类型连接、图验证、执行计划、明确的混合器和软选区运算；再接 AI 权重 |
 
@@ -86,7 +86,7 @@ Z-Log、Z-Log2、Z-Log2Cine 不自动合并。官方 [E2 文档](https://github.
 
 - **PLY**：保留静态 SH0 支持，逐步支持常见高阶 SH，明确属性／类型范围。
 - **SOG**：官方规格有 DC、opacity、可选高阶 SH，以及目录／ZIP 两种包装；编码图像当原始数值读取，不能额外做 gamma。先官方小样解码验证，再评估原格式导出。
-- **LCC2**：面向大场景的 LOD 格式，先确认实际版本与样例；不能保证展开成当前最多 600 万高斯即可完整支持。流式驻留在实际规模需要时引入。
+- **LCC2**：面向大场景的 LOD 格式，先确认实际版本与样例；不能保证展开成当前最多 16,777,216 个高斯即可完整支持。流式驻留在实际规模需要时引入。
 
 参考：[PlayCanvas SOG 规格](https://developer.playcanvas.com/user-manual/gaussian-splatting/formats/sog/)、[XGRIDS LCC2 白皮书仓库](https://github.com/xgrids/LCC2Whitepaper)、[XGRIDS SDK](https://cdn-docs.xgrids.cloud/en-us/07-plugin-sdk/03-web/latest/001-introduction.html)、[ITU-R BT.709](https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.709-6-201506-I%21%21PDF-E.pdf)。LCC2 正文编码细节本轮尚未逐项验证。
 

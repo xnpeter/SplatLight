@@ -57,8 +57,8 @@ private:
     void sortVisible(std::span<const uint32_t> candidates);
     void uploadScene(QRhiCommandBuffer *);
     QRhi *owner=nullptr;
-    std::unique_ptr<QRhiBuffer> indexBuffer,uniformBuffer,colorTransformBuffer;
-    std::unique_ptr<QRhiTexture> texture;
+    std::unique_ptr<QRhiBuffer> indexBuffer,uniformBuffer,colorTransformBuffer,shViewBuffer;
+    std::unique_ptr<QRhiTexture> texture,shTexture;
     std::unique_ptr<QRhiSampler> sampler;
     std::unique_ptr<QRhiShaderResourceBindings> bindings;
     std::unique_ptr<QRhiGraphicsPipeline> pipeline;

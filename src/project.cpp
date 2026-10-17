@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QSaveFile>
 #include <stdexcept>
+#include <cmath>
 
 namespace sl {
 namespace {
@@ -34,11 +35,11 @@ Project ProjectCodec::decode(const QByteArray &bytes, const QString &projectPath
     const auto object = parsed.object();
     if (object.value("format").toString() != "splatlight") fail("不是 SplatLight 工程。");
     const auto version = object.value("version");
-    if (!version.isDouble() || (version.toDouble() != 1 && version.toDouble() != Version))
+    if (!version.isDouble() || (version.toDouble() != 1 && version.toDouble() != 2 && version.toDouble() != Version))
         fail("不支持此工程版本，请使用兼容的 SplatLight 版本打开。");
     // Early version-1 projects did not write this tag. Absence means legacy;
     // an explicit unknown tag must never silently adopt legacy color math.
-    if (object.contains("colorModel") && object.value("colorModel") != QJsonValue(ColorModel))
+    if (object.contains("colorModel") && object.value("colorModel") != QJsonValue(ColorModel) && object.value("colorModel") != QJsonValue("training-rgb-sh0"))
         fail("不支持此工程的颜色处理模型，未将其解释为旧版调色。");
     const auto asset = object.value("asset");
     if (!asset.isString() || asset.toString().trimmed().isEmpty()) fail("工程缺少素材路径。");
@@ -46,6 +47,12 @@ Project ProjectCodec::decode(const QByteArray &bytes, const QString &projectPath
     if (object.contains("camera") && !object.value("camera").isObject()) fail("工程相机数据无效。");
     validateStructure(object.value("document").toObject(), version.toInt());
     Project project;
+    if(object.contains("preview")){
+        if(!object["preview"].isObject())fail("工程预览参数无效。");
+        const auto value=object["preview"].toObject()["maxProjectedSigma"];
+        if(!value.isDouble() || !std::isfinite(value.toDouble()) || value.toDouble()<0 || value.toDouble()>1)fail("工程屏幕上限无效。");
+        project.maxSigma=float(value.toDouble());
+    }
     project.document = Document::fromJson(object.value("document").toObject());
     project.camera = Camera::fromJson(object.value("camera").toObject());
     project.assetPath = QDir::cleanPath(QDir(QFileInfo(projectPath).absolutePath()).absoluteFilePath(asset.toString()));
@@ -62,9 +69,11 @@ QByteArray ProjectCodec::encode(const Project &project, const QString &projectPa
         if (node.extraWindows.size() >= MaxWindows || node.selectedWindow < 0 || node.selectedWindow >= node.windowCount())
             fail("工程 Window 数量或选择超出当前版本支持范围。");
     }
+    if(!std::isfinite(project.maxSigma)||project.maxSigma<0||project.maxSigma>1)fail("工程屏幕上限无效。");
     const QJsonObject object{{"format", "splatlight"}, {"version", Version}, {"colorModel", ColorModel},
         {"asset", QDir(QFileInfo(projectPath).absolutePath()).relativeFilePath(project.assetPath)},
-        {"document", project.document.json()}, {"camera", project.camera.json()}};
+        {"document", project.document.json()}, {"camera", project.camera.json()},
+        {"preview",QJsonObject{{"maxProjectedSigma",project.maxSigma}}}};
     return QJsonDocument(object).toJson();
 }
 Project ProjectCodec::load(const QString &path) {

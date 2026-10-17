@@ -2,7 +2,7 @@
 #include "model.h"
 #include <array>
 
-// Research path only: the desktop renderer/project color model stays unchanged.
+// Research fitting path, shared with full-asset rendered validation tools.
 namespace sl::experiment {
 using Basis = std::array<double,16>;
 using Coefficients = std::array<std::array<double,3>,16>;

@@ -9,7 +9,7 @@ class QRhiTexture;
 class QRhiCommandBuffer;
 class QRhiReadbackResult;
 namespace sl {
-// Portable QRhi compute sorting of 5-RGBA32F-texel splats in a 2048-wide texture.
+// Portable QRhi compute sorting of 5-RGBA32F-texel splats in a texture of any supported width.
 // Input IDs must be ascending for stable index ties.
 // Invalid/culled IDs sort to the end and are emitted as -1 float vertex indices.
 class GpuSort {

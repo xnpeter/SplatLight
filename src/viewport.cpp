@@ -92,7 +92,7 @@ Viewport::Viewport(QWidget *parent):QRhiWidget(parent) {
     connect(this,&QRhiWidget::renderFailed,this,[this]{emit error("GPU 视口初始化失败。请检查显卡驱动与 Qt 后端。");});
 }
 Viewport::~Viewport(){releaseResources();}
-void Viewport::releaseResources(){scopesRequested|=scopeReadback && scopeReadback->pending();scopeReadback.reset();previewRequested|=preview && preview->pending();preview.reset();gpuSort.reset();gpuAvailable=false;pipeline.reset();bindings.reset();sampler.reset();texture.reset();indexBuffer.reset();uniformBuffer.reset();colorTransformBuffer.reset();owner=nullptr;sourceDirty=true;}
+void Viewport::releaseResources(){scopesRequested|=scopeReadback && scopeReadback->pending();scopeReadback.reset();previewRequested|=preview && preview->pending();preview.reset();gpuSort.reset();gpuAvailable=false;pipeline.reset();bindings.reset();sampler.reset();texture.reset();shTexture.reset();indexBuffer.reset();uniformBuffer.reset();colorTransformBuffer.reset();shViewBuffer.reset();owner=nullptr;sourceDirty=true;}
 void Viewport::setSortBackend(QString backend){sortBackend=backend;invalidate(true);}
 void Viewport::requestPreview(){if(!previewDisabled && (!preview || !preview->pending())){previewRequested=true;update();}}
 void Viewport::requestScopes(QSize size){
@@ -132,15 +132,31 @@ void Viewport::uploadScene(QRhiCommandBuffer *cb) {
     scopesRequested|=scopeReadback && scopeReadback->pending();scopeReadback.reset();
     previewRequested|=preview && preview->pending();
     preview.reset();gpuSort.reset();gpuAvailable=false;
-    pipeline.reset();bindings.reset();texture.reset();indexBuffer.reset();
-    int height=int((scene->splats.size()*5+2047)/2048);
-    if(height>rhi()->resourceLimit(QRhi::TextureSizeMax))throw std::runtime_error("Scene exceeds GPU texture limit.");
-    texture.reset(rhi()->newTexture(QRhiTexture::RGBA32F,QSize(2048,height)));
-    if(!texture->create())throw std::runtime_error("Cannot allocate floating-point Gaussian texture.");
-    QByteArray payload(2048*height*16,0);std::memcpy(payload.data(),scene->splats.data(),scene->splats.size()*sizeof(sl::Splat));
-    auto updates=rhi()->nextResourceUpdateBatch();
-    updates->uploadTexture(texture.get(),QRhiTextureUploadDescription({QRhiTextureUploadEntry(0,0,QRhiTextureSubresourceUploadDescription(payload))}));
-    cb->resourceUpdate(updates);
+    pipeline.reset();bindings.reset();texture.reset();shTexture.reset();indexBuffer.reset();
+    // Tile uploads to avoid multi-gigabyte QByteArray / backend integer limits.
+    auto upload=[&](std::unique_ptr<QRhiTexture> &target,const void *data,size_t bytes) {
+        const int limit=rhi()->resourceLimit(QRhi::TextureSizeMax);
+        const int width=std::min(16384,limit);
+        const int height=int((bytes+size_t(width)*16-1)/(size_t(width)*16));
+        if(height>limit)throw std::runtime_error("Scene exceeds GPU texture limit.");
+        target.reset(rhi()->newTexture(QRhiTexture::RGBA32F,QSize(width,std::max(1,height))));
+        if(!target->create())throw std::runtime_error("Cannot allocate float32 Gaussian texture.");
+        for(int row=0;row<std::max(1,height);row+=128){
+            const int rows=std::min(128,std::max(1,height)-row);
+            QByteArray payload(qsizetype(width)*rows*16,0);
+            const size_t offset=size_t(row)*width*16;
+            if(offset<bytes)std::memcpy(payload.data(),static_cast<const char*>(data)+offset,std::min(size_t(payload.size()),bytes-offset));
+            QRhiTextureSubresourceUploadDescription part(payload);
+            part.setDestinationTopLeft(QPoint(0,row));part.setSourceSize(QSize(width,rows));
+            auto updates=rhi()->nextResourceUpdateBatch();
+            updates->uploadTexture(target.get(),QRhiTextureUploadDescription({QRhiTextureUploadEntry(0,0,part)}));
+            cb->resourceUpdate(updates);
+        }
+    };
+    if(scene->shDegree && scene->shRest.size()!=scene->splats.size())throw std::runtime_error("Incomplete SH3 scene.");
+    upload(texture,scene->splats.data(),scene->splats.size()*sizeof(sl::Splat));
+    upload(shTexture,scene->shRest.data(),scene->shRest.size()*sizeof(std::array<float,48>));
+    if(!shViewBuffer){shViewBuffer.reset(rhi()->newBuffer(QRhiBuffer::Dynamic,QRhiBuffer::UniformBuffer,16));if(!shViewBuffer->create())throw std::runtime_error("Cannot allocate SH camera buffer.");}
     indexBuffer.reset(rhi()->newBuffer(QRhiBuffer::Dynamic,QRhiBuffer::VertexBuffer,int(scene->splats.size()*4)));
     if(!indexBuffer->create())throw std::runtime_error("Cannot allocate index buffer.");
     if(!uniformBuffer){uniformBuffer.reset(rhi()->newBuffer(QRhiBuffer::Dynamic,QRhiBuffer::UniformBuffer,sizeof(sl::RenderParameters)));if(!uniformBuffer->create())throw std::runtime_error("Cannot allocate grade buffer.");}
@@ -149,7 +165,9 @@ void Viewport::uploadScene(QRhiCommandBuffer *cb) {
     bindings.reset(rhi()->newShaderResourceBindings());bindings->setBindings({
         QRhiShaderResourceBinding::uniformBuffer(0,QRhiShaderResourceBinding::VertexStage,uniformBuffer.get()),
         QRhiShaderResourceBinding::sampledTexture(1,QRhiShaderResourceBinding::VertexStage,texture.get(),sampler.get()),
-        QRhiShaderResourceBinding::uniformBuffer(2,QRhiShaderResourceBinding::VertexStage,colorTransformBuffer.get())});
+        QRhiShaderResourceBinding::uniformBuffer(2,QRhiShaderResourceBinding::VertexStage,colorTransformBuffer.get()),
+        QRhiShaderResourceBinding::sampledTexture(3,QRhiShaderResourceBinding::VertexStage,shTexture.get(),sampler.get()),
+        QRhiShaderResourceBinding::uniformBuffer(4,QRhiShaderResourceBinding::VertexStage,shViewBuffer.get())});
     if(!bindings->create())throw std::runtime_error("Cannot bind GPU scene resources.");
     gpuSort=std::make_unique<sl::GpuSort>();QString computeError;
     gpuAvailable=gpuSort->create(rhi(),texture.get(),unsigned(scene->splats.size()),&computeError);
@@ -218,7 +236,9 @@ void Viewport::render(QRhiCommandBuffer *cb) {
             if(!gpuActive)sortVisible(candidates);
         }
         QElapsedTimer uploadTimer;uploadTimer.start();
-        auto updates=rhi()->nextResourceUpdateBatch();updates->updateDynamicBuffer(uniformBuffer.get(),0,sizeof(u),&u);updates->updateDynamicBuffer(colorTransformBuffer.get(),0,sizeof(transforms),&transforms);
+        auto updates=rhi()->nextResourceUpdateBatch();
+        const float shView[4]={camera.eye.x(),camera.eye.y(),camera.eye.z(),float(scene->shDegree)};
+        updates->updateDynamicBuffer(shViewBuffer.get(),0,16,shView);updates->updateDynamicBuffer(uniformBuffer.get(),0,sizeof(u),&u);updates->updateDynamicBuffer(colorTransformBuffer.get(),0,sizeof(transforms),&transforms);
         if(changed && !gpuActive && !indices.empty())updates->updateDynamicBuffer(indexBuffer.get(),0,int(indices.size()*4),indices.data());
         double uploadMs=uploadTimer.nsecsElapsed()/1e6;
         cb->beginPass(renderTarget(),QColor("#050709"),{1,0},updates);
