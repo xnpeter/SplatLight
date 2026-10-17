@@ -1,0 +1,14 @@
+{
+    "alpha_cutoff": 0.01,
+    "candidates": 1389311,
+    "changed": 168153,
+    "fit_directions": 128,
+    "full_asset": true,
+    "gaussians": 12876097,
+    "lifetime_subdivisions_min": 64,
+    "output": "artifacts/sh3-render-validation/spinach-baked-sh3.ply",
+    "policy": "single-node alpha-squared lifetime fit; signed RGB; float32 SH3",
+    "project": "artifacts/sh3-render-validation/spinach-tracked-sh3.splatlight",
+    "seconds": 10.959,
+    "source": "/Users/macbook/Downloads/cook_spinach_full_sh3_opt.ply"
+}

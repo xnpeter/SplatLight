@@ -1,0 +1,9 @@
+{
+  "gaussians": 12876097,
+  "header_identical": true,
+  "all_non_SH_fields_bit_identical": true,
+  "trailer_identical": true,
+  "changed_SH_records": 168153,
+  "source_bytes": 3296310539,
+  "output_bytes": 3296310539
+}
