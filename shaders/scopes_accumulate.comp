@@ -1,0 +1,23 @@
+#version 440
+layout(local_size_x=16,local_size_y=16) in;
+layout(binding=0) uniform Params { uvec4 dimensions; };
+layout(binding=1) uniform sampler2D source;
+layout(std430,binding=2) buffer Bins { uint bins[]; };
+const uint HIST=3145728u, VECTOR=3148800u, CIE=3410944u, META=3673088u;
+void main(){
+ uvec2 p=gl_GlobalInvocationID.xy;if(any(greaterThanEqual(p,dimensions.xy)))return;
+ vec3 rgb=texelFetch(source,ivec2(p),0).rgb;
+ if(any(isnan(rgb))||any(isinf(rgb))){atomicAdd(bins[META+2u],1u);return;}
+ if(any(lessThan(rgb,vec3(0))))atomicAdd(bins[META],1u);
+ if(any(greaterThan(rgb,vec3(1))))atomicAdd(bins[META+1u],1u);
+ uvec3 level=uvec3(round(clamp(rgb,0.,1.)*1023.));
+ uint activeColumns=min(dimensions.x,1024u);
+ uint x=min(activeColumns-1u,p.x*activeColumns/dimensions.x);
+ for(uint c=0u;c<3u;c++){atomicAdd(bins[c*1048576u+level[c]*1024u+x],1u);atomicAdd(bins[HIST+c*1024u+level[c]],1u);}
+ float y=dot(rgb,vec3(.2126,.7152,.0722));
+ float cb=(rgb.b-y)/1.8556,cr=(rgb.r-y)/1.5748;
+ uvec2 uv=uvec2(round(clamp(vec2(cb,cr)+.5,0.,1.)*511.));atomicAdd(bins[VECTOR+uv.y*512u+uv.x],1u);
+ vec3 xyz=mat3(.4123908,.212639,.0193308,.3575843,.7151687,.1191948,.1804808,.0721923,.9505322)*max(rgb,vec3(0));
+ float sum=xyz.x+xyz.y+xyz.z;
+ if(sum>1e-10){uvec2 xy=uvec2(round(clamp(xyz.xy/sum/vec2(.8,.9),0.,1.)*511.));atomicAdd(bins[CIE+xy.y*512u+xy.x],1u);}
+}

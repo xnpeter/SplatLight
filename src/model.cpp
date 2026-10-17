@@ -40,10 +40,18 @@ QMatrix4x4 Window::localToWorld() const {
     m.scale(std::max(.001f,radius.x()),std::max(.001f,radius.y()),std::max(.001f,radius.z()));return m;
 }
 QMatrix4x4 Window::worldToLocal() const {return localToWorld().inverted();}
+float Window::normalizedDistance(QVector3D p) const {
+    switch(shape) {
+    case WindowShape::Box:return std::max({std::abs(p.x()),std::abs(p.y()),std::abs(p.z())});
+    case WindowShape::Cylinder:return std::max(std::sqrt(p.x()*p.x()+p.y()*p.y()),std::abs(p.z()));
+    case WindowShape::Ellipsoid:default:return p.length();
+    }
+}
+float Window::distance(QVector3D p) const {return normalizedDistance(worldToLocal().map(p));}
 float Window::weight(QVector3D p) const {
     if(!enabled) return 1;
-    float d=worldToLocal().map(p).length();
-    float x=std::clamp((1-d)/std::max(.0001f,feather),0.f,1.f);
+    float d=distance(p);
+    float x=std::clamp((1+featherOut-d)/std::max(.0001f,feather+featherOut),0.f,1.f);
     float w=x*x*(3-2*x);return inverted?1-w:w;
 }
 static QJsonArray wheel(const Wheel &w) {return {w.x,w.y,w.master};}
@@ -52,13 +60,28 @@ static Wheel fromWheel(QJsonValue v) {
     auto safe=[](QJsonValue x){return float(std::clamp(x.toDouble(0),-4.,4.));};
     return {safe(a[0]),safe(a[1]),safe(a[2])};
 }
-Window Node::windowAt(float time) const {
-    Window result=window;
-    if(windowKeys.empty() || !std::isfinite(time))return result;
-    auto upper=std::upper_bound(windowKeys.begin(),windowKeys.end(),time,
+int Node::windowCount() const {return 1+int(extraWindows.size());}
+Window &Node::activeWindow() {
+    const int index=std::clamp(selectedWindow,0,windowCount()-1);return index?extraWindows[index-1].window:window;
+}
+const Window &Node::activeWindow() const {
+    const int index=std::clamp(selectedWindow,0,windowCount()-1);return index?extraWindows[index-1].window:window;
+}
+std::vector<WindowKey> &Node::activeWindowKeys() {
+    const int index=std::clamp(selectedWindow,0,windowCount()-1);return index?extraWindows[index-1].keys:windowKeys;
+}
+const std::vector<WindowKey> &Node::activeWindowKeys() const {
+    const int index=std::clamp(selectedWindow,0,windowCount()-1);return index?extraWindows[index-1].keys:windowKeys;
+}
+Window Node::windowAt(float time,int index) const {
+    index=std::clamp(index<0?selectedWindow:index,0,windowCount()-1);
+    Window result=index?extraWindows[index-1].window:window;
+    const auto &keys=index?extraWindows[index-1].keys:windowKeys;
+    if(keys.empty() || !std::isfinite(time))return result;
+    auto upper=std::upper_bound(keys.begin(),keys.end(),time,
         [](float t,const WindowKey &key){return t<key.time;});
-    const auto &a=upper==windowKeys.begin()?windowKeys.front():*(upper-1);
-    const auto &b=upper==windowKeys.end()?windowKeys.back():*upper;
+    const auto &a=upper==keys.begin()?keys.front():*(upper-1);
+    const auto &b=upper==keys.end()?keys.back():*upper;
     float u=b.time>a.time?std::clamp((time-a.time)/(b.time-a.time),0.f,1.f):0;
     result.center=a.center*(1-u)+b.center*u;
     result.radius=a.radius*(1-u)+b.radius*u;
@@ -66,38 +89,65 @@ Window Node::windowAt(float time) const {
         QQuaternion::fromEulerAngles(b.rotation),u).toEulerAngles();
     return result;
 }
+bool Node::hasEnabledWindow() const {
+    if(window.enabled)return true;
+    return std::any_of(extraWindows.begin(),extraWindows.end(),[](const WindowSlot &slot){return slot.window.enabled;});
+}
+float Node::windowWeight(float time,QVector3D position) const {
+    float weight=0;bool enabled=false;
+    for(int i=0;i<windowCount();++i) {
+        const auto w=windowAt(time,i);if(!w.enabled)continue;
+        enabled=true;weight=std::max(weight,w.weight(position));
+    }
+    return enabled?weight:1;
+}
 void Node::setWindowKey(float time) {
     if(!std::isfinite(time))return;
     removeWindowKey(time,1e-4f);
-    WindowKey key{time,window.center,window.radius,window.rotation};
-    auto it=std::lower_bound(windowKeys.begin(),windowKeys.end(),time,
+    const auto &w=activeWindow();auto &keys=activeWindowKeys();
+    WindowKey key{time,w.center,w.radius,w.rotation};
+    auto it=std::lower_bound(keys.begin(),keys.end(),time,
         [](const WindowKey &k,float t){return k.time<t;});
-    windowKeys.insert(it,key);
+    keys.insert(it,key);
 }
 bool Node::removeWindowKey(float time,float tolerance) {
-    const auto previous=windowKeys.size();
-    std::erase_if(windowKeys,[=](const WindowKey &k){return std::abs(k.time-time)<=std::max(0.f,tolerance);});
-    return previous!=windowKeys.size();
+    auto &keys=activeWindowKeys();const auto previous=keys.size();
+    std::erase_if(keys,[=](const WindowKey &k){return std::abs(k.time-time)<=std::max(0.f,tolerance);});
+    return previous!=keys.size();
+}
+static QJsonObject windowJson(const Window &window) {
+    const QString shape=window.shape==WindowShape::Box?"box":window.shape==WindowShape::Cylinder?"cylinder":"ellipsoid";
+    return {{"enabled",window.enabled},{"inverted",window.inverted},{"shape",shape},
+        {"center",arr(window.center)},{"radius",arr(window.radius)},{"rotation",arr(window.rotation)},
+        {"feather",window.feather},{"featherOut",window.featherOut}};
+}
+static QJsonArray windowKeysJson(const std::vector<WindowKey> &keys) {
+    QJsonArray result;
+    for(const auto &key:keys)result.append(QJsonObject{{"time",key.time},{"center",arr(key.center)},
+        {"radius",arr(key.radius)},{"rotation",arr(key.rotation)}});
+    return result;
 }
 QJsonObject Node::json() const {
-    QJsonArray keys;
-    for(const auto &key:windowKeys)keys.append(QJsonObject{{"time",key.time},{"center",arr(key.center)},
-        {"radius",arr(key.radius)},{"rotation",arr(key.rotation)}});
-    return {{"name",name},{"enabled",enabled},{"lift",wheel(lift)},{"gamma",wheel(gamma)},
+    QJsonArray extras;
+    for(const auto &slot:extraWindows)extras.append(QJsonObject{{"window",windowJson(slot.window)},{"windowKeys",windowKeysJson(slot.keys)}});
+    QJsonObject result={{"name",name},{"enabled",enabled},{"lift",wheel(lift)},{"gamma",wheel(gamma)},
         {"gain",wheel(gain)},{"offset",wheel(offset)},{"exposure",exposure},{"contrast",contrast},
-        {"pivot",pivot},{"saturation",saturation},{"mix",mix},{"windowKeys",keys},
-        {"window",QJsonObject{{"enabled",window.enabled},{"inverted",window.inverted},
-        {"center",arr(window.center)},{"radius",arr(window.radius)},{"rotation",arr(window.rotation)},{"feather",window.feather}}}};
+        {"pivot",pivot},{"saturation",saturation},{"mix",mix},{"windowKeys",windowKeysJson(windowKeys)},
+        {"temperature",temperature},{"tint",tint},{"colorBoost",colorBoost},
+        {"shadows",shadows},{"highlights",highlights},{"hue",hue},{"lumMix",lumMix},
+        {"window",windowJson(window)},{"extraWindows",extras},{"selectedWindow",selectedWindow}};
+    if(cst)result.insert("cst",cstToJson(*cst));
+    return result;
 }
-Node Node::fromJson(const QJsonObject &o) {
-    Node n;n.name=o["name"].toString("Primary");n.enabled=o["enabled"].toBool(true);
-    n.lift=fromWheel(o["lift"]);n.gamma=fromWheel(o["gamma"]);n.gain=fromWheel(o["gain"]);n.offset=fromWheel(o["offset"]);
-    n.exposure=number(o,"exposure",0,-8,8);n.contrast=number(o,"contrast",1,0,3);
-    n.pivot=number(o,"pivot",.18f,.01f,1);n.saturation=number(o,"saturation",1,0,3);n.mix=number(o,"mix",1,0,1);
+static WindowSlot windowSlotFromJson(const QJsonObject &o) {
+    Node n;
     auto w=o["window"].toObject();n.window.enabled=w["enabled"].toBool();n.window.inverted=w["inverted"].toBool();
+    const QString shape=w["shape"].toString();
+    n.window.shape=shape=="box"?WindowShape::Box:shape=="cylinder"?WindowShape::Cylinder:WindowShape::Ellipsoid;
     n.window.center=vec(w["center"]);n.window.radius=vec(w["radius"],{1,1,1});n.window.rotation=vec(w["rotation"]);
     for(int i=0;i<3;i++)n.window.radius[i]=std::clamp(n.window.radius[i],.001f,10000.f);
     n.window.feather=number(w,"feather",.25f,0,1);
+    n.window.featherOut=number(w,"featherOut",0,0,1);
     const Window base=n.window;
     for(const auto &value:o["windowKeys"].toArray()) {
         auto k=value.toObject();
@@ -113,6 +163,27 @@ Node Node::fromJson(const QJsonObject &o) {
         if(valid)n.setWindowKey(float(k["time"].toDouble()));
     }
     n.window=base;
+    return {n.window,std::move(n.windowKeys)};
+}
+Node Node::fromJson(const QJsonObject &o) {
+    Node n;n.name=o["name"].toString("Primary");n.enabled=o["enabled"].toBool(true);
+    if(o.contains("cst")) {
+        ColorSpaceTransform effect;QString error;
+        if(!o["cst"].isObject() || !cstFromJson(o["cst"].toObject(),&effect,&error))
+            fail(error.isEmpty()?"Invalid CST effect.":error);
+        n.cst=effect;
+    }
+    n.lift=fromWheel(o["lift"]);n.gamma=fromWheel(o["gamma"]);n.gain=fromWheel(o["gain"]);n.offset=fromWheel(o["offset"]);
+    n.exposure=number(o,"exposure",0,-8,8);n.contrast=number(o,"contrast",1,0,3);
+    n.pivot=number(o,"pivot",.18f,.01f,1);n.saturation=number(o,"saturation",1,0,3);n.mix=number(o,"mix",1,0,1);
+    n.temperature=number(o,"temperature",0,-100,100);n.tint=number(o,"tint",0,-100,100);
+    n.colorBoost=number(o,"colorBoost",0,-100,100);n.shadows=number(o,"shadows",0,-100,100);
+    n.highlights=number(o,"highlights",0,-100,100);n.hue=number(o,"hue",0,-180,180);n.lumMix=number(o,"lumMix",100,0,100);
+    auto first=windowSlotFromJson(o);n.window=first.window;n.windowKeys=std::move(first.keys);
+    const auto extras=o["extraWindows"].toArray();
+    if(extras.size()>=MaxWindows)fail("A node supports at most 8 Windows.");
+    for(const auto &value:extras)n.extraWindows.push_back(windowSlotFromJson(value.toObject()));
+    n.selectedWindow=std::clamp(o["selectedWindow"].toInt(),0,n.windowCount()-1);
     return n;
 }
 QJsonObject Document::json() const {
@@ -128,22 +199,52 @@ Document Document::fromJson(const QJsonObject &o) {
     d.bypass=o["bypass"].toBool();d.mask=o["mask"].toBool();d.guides=o["guides"].toBool(true);
     d.time=number(o,"time",0,0,100000);return d;
 }
-QVector3D grade(QVector3D c,const Node &n) {
-    auto l=n.lift.value(),g=n.gamma.value(),gain=n.gain.value(),off=n.offset.value();
-    for(int k=0;k<3;k++)c[k]=std::clamp(c[k],-60000.f,60000.f);
-    c*=std::exp2(n.exposure);
+static QVector3D gradeLGG(QVector3D c,QVector3D l,QVector3D g,QVector3D gain,QVector3D off) {
     for(int k=0;k<3;k++) {
         float x=c[k]*std::exp2(gain[k]) + l[k]*(1-c[k]);
         c[k]=(x==0?0:std::copysign(std::exp2(std::min(std::log2(std::max(std::abs(x),1e-30f))*std::exp2(-g[k]),std::log2(60000.f))),x))+off[k];
-        c[k]=(c[k]-n.pivot)*n.contrast+n.pivot;
     }
-    float y=QVector3D::dotProduct(c,{.2126f,.7152f,.0722f});
-    c=QVector3D(y,y,y)+(c-QVector3D(y,y,y))*n.saturation;
-    for(int k=0;k<3;k++)c[k]=std::clamp(c[k],-60000.f,60000.f);return c;
+    return c;
+}
+QVector3D grade(QVector3D c,const Node &n) {
+    const QVector3D luma(.2126f,.7152f,.0722f);
+    auto gray=[](float value){return QVector3D(value,value,value);};
+    for(int k=0;k<3;k++)c[k]=std::clamp(c[k],-60000.f,60000.f);
+    if(n.temperature!=0 || n.tint!=0) {
+        QVector3D gains(std::exp2(n.temperature*.0025f+n.tint*.00125f),std::exp2(-n.tint*.0025f),
+                        std::exp2(-n.temperature*.0025f+n.tint*.00125f));
+        gains/=QVector3D::dotProduct(gains,luma);c*=gains;
+    }
+    c*=std::exp2(n.exposure);
+    const QVector3D input=c;
+    c=gradeLGG(input,n.lift.value(),n.gamma.value(),n.gain.value(),n.offset.value());
+    if(n.lumMix<100) {
+        const QVector3D masters=gradeLGG(input,gray(n.lift.master),gray(n.gamma.master),gray(n.gain.master),gray(n.offset.master));
+        c+=gray((QVector3D::dotProduct(masters,luma)-QVector3D::dotProduct(c,luma))*(1-n.lumMix*.01f));
+    }
+    for(int k=0;k<3;k++)c[k]=(c[k]-n.pivot)*n.contrast+n.pivot;
+    float y=QVector3D::dotProduct(c,luma);
+    if(n.shadows!=0 || n.highlights!=0) {
+        auto smooth=[](float lo,float hi,float value){const float x=std::clamp((value-lo)/(hi-lo),0.f,1.f);return x*x*(3-2*x);};
+        const float positiveY=std::max(0.f,y);
+        c*=std::exp2(2*(n.shadows*.01f*(1-smooth(0,.5f,positiveY))+n.highlights*.01f*smooth(.5f,1,positiveY)));
+        y=QVector3D::dotProduct(c,luma);
+    }
+    QVector3D chroma=c-gray(y);
+    if(n.hue!=0) {
+        const float angle=n.hue*.017453292519943295f;
+        chroma=chroma*std::cos(angle)+QVector3D::crossProduct(luma.normalized(),chroma)*std::sin(angle);
+    }
+    float saturation=n.saturation;
+    if(n.colorBoost!=0)saturation*=1+n.colorBoost*.01f*(1-std::clamp(chroma.length()/std::max(std::abs(y),.0001f),0.f,1.f));
+    c=gray(y)+chroma*saturation;
+    for(int k=0;k<3;k++)c[k]=std::clamp(c[k],-60000.f,60000.f);
+    if(n.cst && n.cst->enabled)c=transformColor(c,*n.cst);
+    return c;
 }
 QVector3D evaluate(QVector3D c,QVector3D p,const Document &d) {
     if(d.bypass)return c;
-    for(auto &n:d.nodes)if(n.enabled){float w=n.mix*n.windowAt(d.time).weight(p);if(w>0)c=c*(1-w)+grade(c,n)*w;}return c;
+    for(auto &n:d.nodes)if(n.enabled){float w=n.mix*n.windowWeight(d.time,p);if(w>0)c=c*(1-w)+grade(c,n)*w;}return c;
 }
 namespace {
 struct TrackPoint {QVector3D position, velocity; float time, sigma, opacity, halfLife;};
@@ -238,7 +339,8 @@ struct Grid {
 };
 }
 TrackResult trackWindow(const Scene &scene,const Node &node,float start,float end,float fps,
-                        const std::function<bool()> &cancel,TrackOptions options) {
+                        const std::function<bool()> &cancel,TrackOptions options,
+                        const std::function<void(const TrackProgress &)> &progress) {
     TrackResult result;
     auto finish=[&]() {
         std::sort(result.keys.begin(),result.keys.end(),[](const WindowKey &a,const WindowKey &b){return a.time<b.time;});
@@ -251,7 +353,7 @@ TrackResult trackWindow(const Scene &scene,const Node &node,float start,float en
         || std::abs(end-start)*fps>100000 || start<0 || end<0)
         return stopped("Invalid tracking range or frame rate (1–240 fps, at most 100,000 frames).");
     const Window initial=node.windowAt(start);
-    if(!initial.enabled || scene.splats.empty())return stopped("Enable an ellipsoid Window over the subject first.");
+    if(!initial.enabled || scene.splats.empty())return stopped("Enable a 3D Window over the subject first.");
     const QString cancelMessage="Tracking cancelled; partial keys retained.";
     // Each Gaussian is visible only near its own time; precompute that support once so every
     // frame rejects most of the scene with a single comparison.
@@ -265,7 +367,15 @@ TrackResult trackWindow(const Scene &scene,const Node &node,float start,float en
         points.push_back({position,velocity,s.posTime[3],sigma,opacity,sigma*std::sqrt(2*std::log(opacity/.02f))});
     }
     const float radius=std::min({initial.radius.x(),initial.radius.y(),initial.radius.z()});
-    const float maxRadius=std::max({initial.radius.x(),initial.radius.y(),initial.radius.z()});
+    auto enclosingRadius=[&](QVector3D r) {
+        switch(initial.shape) {
+        case WindowShape::Box:return r.length();
+        case WindowShape::Cylinder:{const float xy=std::max(r.x(),r.y());return std::sqrt(xy*xy+r.z()*r.z());}
+        case WindowShape::Ellipsoid:default:return std::max({r.x(),r.y(),r.z()});
+        }
+    };
+    float maxRadius=enclosingRadius(initial.radius);
+    for(const auto &key:node.activeWindowKeys())maxRadius=std::max(maxRadius,enclosingRadius(key.radius));
     if(!std::isfinite(radius) || radius<.001f)return stopped("The Window radius is invalid.");
     // Matching radius for template registration, and velocity tolerance (1.2 radii per second).
     float match=.15f*radius;const float reach=1.25f*maxRadius+.5f*radius;
@@ -279,7 +389,7 @@ TrackResult trackWindow(const Scene &scene,const Node &node,float start,float en
     auto capture=[&](const Window &w)->bool {
         Template t;t.center=w.center;t.rotation=QQuaternion::fromEulerAngles(w.rotation);t.radius=w.radius;
         const QMatrix4x4 local=w.worldToLocal();
-        for(size_t i=0;i<current.size();i++){const float k=kernel(local.map(current[i]).length());if(k>0){t.position.push_back(current[i]);t.weight.push_back(currentAlpha[i]*k);}}
+        for(size_t i=0;i<current.size();i++){const float k=kernel(w.normalizedDistance(local.map(current[i])));if(k>0){t.position.push_back(current[i]);t.weight.push_back(currentAlpha[i]*k);}}
         // Bounded template size keeps registration cost independent of scene density.
         if(t.position.size()>4000){const size_t stride=(t.position.size()+3999)/4000;size_t j=0;for(size_t i=0;i<t.position.size();i+=stride,j++){t.position[j]=t.position[i];t.weight[j]=t.weight[i];}t.position.resize(j);t.weight.resize(j);}
         double total=0;for(float x:t.weight)total+=x;
@@ -339,7 +449,10 @@ TrackResult trackWindow(const Scene &scene,const Node &node,float start,float en
     const int steps=int(std::ceil(std::abs(end-start)*fps));
     const float direction=end>=start?1.f:-1.f;
     int coasting=0;bool haveDelta=false;
+    auto publish=[&]{if(progress)progress({result.keys.back(),start,end,int(result.keys.size()),steps+1});};
     result.keys.push_back({time,initial.center,windowAt(time).radius,windowAt(time).rotation});
+    publish();
+    if(cancelled())return stopped(cancelMessage);
     for(int frame=1;frame<=steps;frame++) {
         if(cancelled())return stopped(cancelMessage);
         const float next=frame==steps?end:start+direction*frame/fps, dt=next-time;
@@ -350,7 +463,7 @@ TrackResult trackWindow(const Scene &scene,const Node &node,float start,float en
         if(identity.size()>=8) {
             const float tolerance=std::max(1.2f*radius*std::abs(dt),1e-6f);
             const QMatrix4x4 local=before.worldToLocal();std::vector<Pair> pairs;
-            for(auto &p:identity){const float k=kernel(local.map(p.from).length());if(k>0)pairs.push_back({p.from,p.to,p.weight*k});}
+            for(auto &p:identity){const float k=kernel(before.normalizedDistance(local.map(p.from)));if(k>0)pairs.push_back({p.from,p.to,p.weight*k});}
             if(pairs.size()>=8) {
                 std::vector<float> robust(pairs.size(),1);double inliers=0;
                 for(int iteration=0;iteration<4;iteration++){
@@ -386,6 +499,7 @@ TrackResult trackWindow(const Scene &scene,const Node &node,float start,float en
             return stopped(QString("Tracking stopped at %1 s: excessive local motion.").arg(time,0,'f',3));
         lastDelta=previousPose.inverse().then(pose);haveDelta=true;
         result.keys.push_back({time,after.center,after.radius,after.rotation});
+        publish();
         // Gradual appearance change: re-anchor the template on the current, still-matched pose.
         if(inliers>=.3 && inliers<.5)capture(after);
         if(cancelled())return stopped(cancelMessage);
@@ -463,7 +577,7 @@ std::shared_ptr<Scene> demoScene() {
     }return s;
 }
 bool canBake(const Document &d) {
-    if(d.bypass)return true;for(auto &n:d.nodes)if(n.enabled && n.mix>0 && n.window.enabled)return false;return true;
+    if(d.bypass)return true;for(auto &n:d.nodes)if(n.enabled && n.mix>0 && n.hasEnabledWindow())return false;return true;
 }
 void exportPly(const Scene &s,const Document &d,const QString &path) {
     if(s.rejected>0)fail("This scene contains invalid source records. Repair them before baking.");

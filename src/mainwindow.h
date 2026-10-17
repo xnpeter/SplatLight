@@ -1,14 +1,16 @@
 #pragma once
 #include "model.h"
+#include "project.h"
 #include <QMainWindow>
 #include <QTimer>
 #include <QElapsedTimer>
 #include <vector>
 #include <atomic>
 #include <array>
-class Viewport;class ColorWheel;class NodeGraph;class QLabel;class QDoubleSpinBox;class QCheckBox;
+#include <optional>
+class ParameterControl;class Viewport;class ColorWheel;class NodeGraph;class QLabel;class QDoubleSpinBox;class QCheckBox;
 class QPushButton;class QAbstractButton;class QCloseEvent;class QStackedWidget;
-class QAction;
+class QAction;class QComboBox;class QLineEdit;class QListWidget;
 class ScopesWidget;class ClipTimeline;class TrackerGraph;class ViewerScrubber;
 
 class MainWindow : public QMainWindow {
@@ -23,6 +25,11 @@ private:
     void buildUi();
     void refresh();
     void refreshWindow();
+    void refreshEffects();
+    void attachCst(int index);
+    void addWindow(sl::WindowShape shape);
+    void selectWindow(int index);
+    void deleteWindow();
     void setPalette(int index);
     void recordWindowEdit();
     void startTracking(int direction,bool singleFrame=false,bool bothWays=false);
@@ -50,8 +57,9 @@ private:
     void setPlaying(bool playing);
     void updateTitle();
     void applyScene(std::shared_ptr<sl::Scene> scene);
+    void loadScene(QString path, std::optional<sl::Project> project = {}, QString projectFile = {});
     sl::Node &node(){return doc.nodes[doc.selected];}
-    sl::Document doc;
+    sl::Document doc,trackingDocument;
     Viewport *view;
     NodeGraph *graph;
     ScopesWidget *scopes;
@@ -59,21 +67,33 @@ private:
     TrackerGraph *trackerGraph;
     QStackedWidget *paletteStack;
     QLabel *paletteTitle,*projectLabel,*trackerLabel;
+    QWidget *windowToolbar,*windowList;
+    std::array<QWidget*,sl::MaxWindows> windowRows{};
+    std::array<QPushButton*,sl::MaxWindows> windowSelectButtons{};
+    std::array<QAbstractButton*,sl::MaxWindows> windowRowEnabled{},windowRowInverted{};
     QCheckBox *autoKey;
     std::array<QCheckBox*,3> trackAxes{};
     QCheckBox *trackRotate,*trackZoom;
-    QWidget *windowParams;
+    QWidget *windowParams,*trackFrameTools;
     std::vector<QPushButton*> paletteButtons;
+    std::array<QPushButton*,3> windowShapeButtons{};
     std::shared_ptr<std::atomic<bool>> trackCancel;
     bool tracking=false,scopeDirty=true;
-    quint64 revision=0;
+    quint64 revision=0,trackingSession=0;
     QLabel *assetLabel,*statsLabel,*timeLabel,*nodeLabel,*statusLabel;
     ViewerScrubber *scrubber;
     QPushButton *playButton,*bypassButton,*saveButton;
     std::vector<QDoubleSpinBox*> primary,windowControls,masters,channels;
     std::vector<ColorWheel*> wheels;
+    std::vector<ParameterControl*> primaryControls;
+    bool parameterEditing=false;
     QCheckBox *nodeEnabled;
-    QAbstractButton *windowEnabled,*windowInvert,*mask,*guides;
+    QWidget *effectsPane,*cstSettings;
+    QPushButton *effectsToggle,*cstReset,*cstRemove;
+    QCheckBox *cstEnabled,*cstAdaptation;
+    std::array<QComboBox*,4> cstCombos{};
+    QLabel *cstStatus;
+    QAbstractButton *mask,*guides;
     QTimer playback,historyTimer;
     QElapsedTimer playbackClock;
     float playStart=0;
@@ -82,5 +102,4 @@ private:
     int historyIndex=0;
     bool updating=false,dirty=false,loading=false;
     QString projectPath,smokeDirectory;
-    QJsonObject pendingProject;
 };

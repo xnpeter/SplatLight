@@ -1,6 +1,7 @@
 #include "viewport.h"
 #include "gpusort.h"
 #include "preview.h"
+#include "renderparameters.h"
 #include <rhi/qrhi.h>
 #include <QMouseEvent>
 #include <QWheelEvent>
@@ -28,26 +29,51 @@ public:
         if(d.bypass){p.setPen(QColor("#ffca78"));p.drawText(QRect(18,12,width()-36,22),Qt::AlignRight,"BYPASS · 原始颜色");}
         if(d.mask){p.setPen(QColor("#7ae1ba"));p.drawText(QRect(18,40,width()-36,22),Qt::AlignRight,"WINDOW MASK");}
         if(!d.guides || d.selected<0 || d.selected>=int(d.nodes.size()))return;
-        auto w=d.nodes[d.selected].windowAt(d.time);if(!w.enabled)return;
-        auto m=w.localToWorld();
-        for(int feather=0;feather<2;feather++) {
-            float radius=feather?1-w.feather:1;
-            QPen pen(feather?QColor(220,220,220,110):QColor(235,235,235,220),feather?1:1.3);
-            if(feather)pen.setStyle(Qt::DashLine);p.setPen(pen);
-            for(int axis=0;axis<3;axis++) {
-                QPainterPath path;bool drawing=false;
-                for(int i=0;i<=100;i++) {
-                    float t=i*2*3.14159265f/100;QVector3D pos;
-                    pos[(axis+1)%3]=std::cos(t)*radius;pos[(axis+2)%3]=std::sin(t)*radius;
-                    bool visible;auto pt=view->project(m.map(pos),&visible);
-                    if(!visible){drawing=false;continue;}if(!drawing)path.moveTo(pt);else path.lineTo(pt);drawing=true;
-                }p.drawPath(path);
+        const auto &node=d.nodes[d.selected];
+        p.setBrush(Qt::NoBrush);p.setPen(QPen(QColor(180,195,215,85),1,Qt::DashLine));
+        for(int i=0;i<node.windowCount();++i)if(i!=node.selectedWindow){
+            auto other=node.windowAt(d.time,i);if(!other.enabled)continue;
+            auto outline=sl::windowGizmo(other,view->camera,view->projection(),view->size());if(outline.valid)p.drawPath(outline.outline);
+        }
+        auto w=node.windowAt(d.time);if(!w.enabled)return;
+        auto g=sl::windowGizmo(w,view->camera,view->projection(),view->size());if(!g.valid)return;
+        const QColor blue("#3786ff"),magenta("#ed44ec"),outerColor("#ffa45c");
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QColor(220,230,240,45),.8));p.drawPath(g.context);
+        p.setPen(QPen(QColor(0,0,0,165),3.3));p.drawPath(g.outline);
+        p.setPen(QPen(QColor(248,248,248,240),1.6));p.drawPath(g.outline);
+        p.setPen(QPen(QColor(0,0,0,100),2.2));p.drawPath(g.inner);
+        p.setPen(QPen(QColor(190,198,208,190),.9));p.drawPath(g.inner);
+        if(w.featherOut>0){p.setPen(QPen(outerColor,1,Qt::DashLine));p.drawPath(g.outer);}
+        p.setPen(QPen(blue,1.1));p.drawRect(g.bounds);
+        p.setFont(QFont("Arial",8,QFont::DemiBold));
+        for(const auto &h:g.handles){
+            if(h.action==sl::GizmoAction::Move)continue;
+            if(h.action==sl::GizmoAction::Rotate){
+                p.setPen(QPen(blue,1));p.drawLine(h.point,QPointF(h.point.x(),g.bounds.top()));
             }
+            if(h.action==sl::GizmoAction::Axis){
+                p.setPen(QPen(QColor(55,134,255,120),1));p.drawLine(g.center,h.point);
+                p.setPen(QPen(QColor(0,0,0,210),3));p.drawText(h.point+QPointF(8,-5),QString("S%1").arg(QChar('X'+h.axis)));
+                p.setPen(QColor("#b4d3ff"));p.drawText(h.point+QPointF(8,-5),QString("S%1").arg(QChar('X'+h.axis)));
+            }
+            if(h.action==sl::GizmoAction::MoveAxis){
+                const QColor colors[]={QColor("#ff5555"),QColor("#5ee47d"),QColor("#519cff")};
+                const auto color=colors[h.axis];auto direction=h.point-g.center;const auto length=std::hypot(direction.x(),direction.y());
+                if(length>1)direction/=length;const QPointF side(-direction.y(),direction.x());
+                p.setPen(QPen(QColor(0,0,0,175),4));p.drawLine(g.center,h.point);
+                p.setPen(QPen(color,2));p.drawLine(g.center,h.point);p.setBrush(color);
+                QPolygonF arrow;arrow<<h.point<<h.point-direction*10+side*4<<h.point-direction*10-side*4;p.drawPolygon(arrow);
+                p.drawText(h.point+QPointF(7,-7),QString(QChar('X'+h.axis)));continue;
+            }
+            p.setPen(QPen(QColor(0,0,0,140),3.4));p.setBrush(Qt::white);p.drawEllipse(h.point,4.6,4.6);
+            p.setPen(QPen(h.action==sl::GizmoAction::Feather?magenta:h.action==sl::GizmoAction::FeatherOuter?outerColor:blue,1.7));p.drawEllipse(h.point,4.6,4.6);
         }
-        bool visible;auto center=view->project(w.center,&visible);if(visible){
-            p.setPen(QPen(QColor("#f44847"),2));p.drawLine(center+QPointF(-9,0),center+QPointF(9,0));p.drawLine(center+QPointF(0,-9),center+QPointF(0,9));
-            p.setBrush(QColor("#28292d"));p.drawEllipse(center,4,4);
-        }
+        p.setPen(QPen(QColor(0,0,0,180),3.5));
+        for(int axis=0;axis<2;++axis){QPointF d=axis?QPointF(0,1):QPointF(1,0);p.drawLine(g.center-d*17,g.center-d*6);p.drawLine(g.center+d*6,g.center+d*17);}
+        p.setPen(QPen(Qt::white,1.7));
+        for(int axis=0;axis<2;++axis){QPointF d=axis?QPointF(0,1):QPointF(1,0);p.drawLine(g.center-d*17,g.center-d*6);p.drawLine(g.center+d*6,g.center+d*17);}
+        p.setPen(QPen(Qt::white,2));p.setBrush(QColor("#14161a"));p.drawEllipse(g.center,4.3,4.3);
     }
 };
 
@@ -60,14 +86,21 @@ Viewport::Viewport(QWidget *parent):QRhiWidget(parent) {
 #else
     setApi(Api::Vulkan);
 #endif
-    setColorBufferFormat(TextureFormat::RGBA16F);setMinimumSize(320,180);setFocusPolicy(Qt::StrongFocus);
+    setColorBufferFormat(TextureFormat::RGBA16F);setMinimumSize(320,180);setFocusPolicy(Qt::StrongFocus);setMouseTracking(true);
+    setToolTip("Window：白色中心平移 · 红绿蓝 X/Y/Z 世界轴移动 · SX/SY/SZ 局部半尺寸\n顶部蓝点旋转 · 品红向内增加内羽化 · 橙色向外增加外羽化 · Shift+中心拖动调整深度\nAlt+拖动移动 Window · Alt+滚轮缩放 Window");
     overlay=new GuideOverlay(this);
     connect(this,&QRhiWidget::renderFailed,this,[this]{emit error("GPU 视口初始化失败。请检查显卡驱动与 Qt 后端。");});
 }
 Viewport::~Viewport(){releaseResources();}
-void Viewport::releaseResources(){previewRequested|=preview && preview->pending();preview.reset();gpuSort.reset();gpuAvailable=false;pipeline.reset();bindings.reset();sampler.reset();texture.reset();indexBuffer.reset();uniformBuffer.reset();owner=nullptr;sourceDirty=true;}
+void Viewport::releaseResources(){scopesRequested|=scopeReadback && scopeReadback->pending();scopeReadback.reset();previewRequested|=preview && preview->pending();preview.reset();gpuSort.reset();gpuAvailable=false;pipeline.reset();bindings.reset();sampler.reset();texture.reset();indexBuffer.reset();uniformBuffer.reset();colorTransformBuffer.reset();owner=nullptr;sourceDirty=true;}
 void Viewport::setSortBackend(QString backend){sortBackend=backend;invalidate(true);}
 void Viewport::requestPreview(){if(!previewDisabled && (!preview || !preview->pending())){previewRequested=true;update();}}
+void Viewport::requestScopes(QSize size){
+    scopePlotSize=size;
+    // Retain one latest request while the prior readback is in flight. Dropping
+    // it would add a whole timer interval whenever completion misses a tick.
+    if(!scopesDisabled){scopesRequested=true;update();}
+}
 void Viewport::setScene(std::shared_ptr<sl::Scene> s) {
     ++sceneGeneration;
     scene=std::move(s);camera=scene->camera;sourceDirty=true;sortDirty=true;failed=false;
@@ -89,14 +122,14 @@ void Viewport::initialize(QRhiCommandBuffer *) {
     if(owner!=rhi()){releaseResources();owner=rhi();}
     // A resize may replace the render-pass descriptor. Rebuild the lightweight pipeline.
     pipeline.reset();
+    scopesRequested|=scopeReadback && scopeReadback->pending();scopeReadback.reset();
+    scopeReadback=std::make_unique<ScopeReadback>(rhi());scopesDisabled=false;
     // Color attachments may be recreated (even at the same address) on resize.
     previewRequested|=preview && preview->pending();
     preview.reset();preview=std::make_unique<PreviewReadback>(rhi());previewDisabled=false;
 }
-struct NodeGpu {float lift[4],gamma[4],gain[4],offset[4],basic[4],state[4],windowInfo[4],inverse[16];};
-struct Uniforms {float view[16],proj[16],correction[16],frame[4],options[4];NodeGpu nodes[16];};
-static_assert(sizeof(NodeGpu)==176);
 void Viewport::uploadScene(QRhiCommandBuffer *cb) {
+    scopesRequested|=scopeReadback && scopeReadback->pending();scopeReadback.reset();
     previewRequested|=preview && preview->pending();
     preview.reset();gpuSort.reset();gpuAvailable=false;
     pipeline.reset();bindings.reset();texture.reset();indexBuffer.reset();
@@ -110,17 +143,20 @@ void Viewport::uploadScene(QRhiCommandBuffer *cb) {
     cb->resourceUpdate(updates);
     indexBuffer.reset(rhi()->newBuffer(QRhiBuffer::Dynamic,QRhiBuffer::VertexBuffer,int(scene->splats.size()*4)));
     if(!indexBuffer->create())throw std::runtime_error("Cannot allocate index buffer.");
-    if(!uniformBuffer){uniformBuffer.reset(rhi()->newBuffer(QRhiBuffer::Dynamic,QRhiBuffer::UniformBuffer,sizeof(Uniforms)));if(!uniformBuffer->create())throw std::runtime_error("Cannot allocate grade buffer.");}
+    if(!uniformBuffer){uniformBuffer.reset(rhi()->newBuffer(QRhiBuffer::Dynamic,QRhiBuffer::UniformBuffer,sizeof(sl::RenderParameters)));if(!uniformBuffer->create())throw std::runtime_error("Cannot allocate grade buffer.");}
+    if(!colorTransformBuffer){colorTransformBuffer.reset(rhi()->newBuffer(QRhiBuffer::Dynamic,QRhiBuffer::UniformBuffer,sizeof(sl::ColorTransforms)));if(!colorTransformBuffer->create())throw std::runtime_error("Cannot allocate CST buffer.");}
     if(!sampler){sampler.reset(rhi()->newSampler(QRhiSampler::Nearest,QRhiSampler::Nearest,QRhiSampler::None,QRhiSampler::ClampToEdge,QRhiSampler::ClampToEdge));sampler->create();}
     bindings.reset(rhi()->newShaderResourceBindings());bindings->setBindings({
         QRhiShaderResourceBinding::uniformBuffer(0,QRhiShaderResourceBinding::VertexStage,uniformBuffer.get()),
-        QRhiShaderResourceBinding::sampledTexture(1,QRhiShaderResourceBinding::VertexStage,texture.get(),sampler.get())});
+        QRhiShaderResourceBinding::sampledTexture(1,QRhiShaderResourceBinding::VertexStage,texture.get(),sampler.get()),
+        QRhiShaderResourceBinding::uniformBuffer(2,QRhiShaderResourceBinding::VertexStage,colorTransformBuffer.get())});
     if(!bindings->create())throw std::runtime_error("Cannot bind GPU scene resources.");
     gpuSort=std::make_unique<sl::GpuSort>();QString computeError;
     gpuAvailable=gpuSort->create(rhi(),texture.get(),unsigned(scene->splats.size()),&computeError);
     setProperty("gpuSortAvailable",gpuAvailable);setProperty("gpuSortError",computeError);
     if(!gpuAvailable)gpuSort.reset();
     preview=std::make_unique<PreviewReadback>(rhi());previewDisabled=false;
+    scopeReadback=std::make_unique<ScopeReadback>(rhi());scopesDisabled=false;
     sourceDirty=false;sortDirty=true;
 }
 void Viewport::sortVisible(std::span<const uint32_t> candidates) {
@@ -150,6 +186,9 @@ void Viewport::render(QRhiCommandBuffer *cb) {
     if(!scene || !document || failed){cb->beginPass(renderTarget(),QColor("#0c1017"),{1,0});cb->endPass();return;}
     QElapsedTimer timer;timer.start();
     try {
+        const auto size=renderTarget()->pixelSize();
+        const auto u=sl::packRenderParameters(*document,camera.view(),projection(),rhi()->clipSpaceCorrMatrix(),size,maxSigma);
+        const auto transforms=sl::packColorTransforms(*document);
         if(sourceDirty)uploadScene(cb);
         if(!pipeline) {
             pipeline.reset(rhi()->newGraphicsPipeline());
@@ -178,19 +217,8 @@ void Viewport::render(QRhiCommandBuffer *cb) {
             }
             if(!gpuActive)sortVisible(candidates);
         }
-        Uniforms u{};auto view=camera.view(),proj=projection(),correction=rhi()->clipSpaceCorrMatrix();
-        std::memcpy(u.view,view.constData(),64);std::memcpy(u.proj,proj.constData(),64);std::memcpy(u.correction,correction.constData(),64);
-        auto size=renderTarget()->pixelSize();u.frame[0]=document->time;u.frame[1]=size.width();u.frame[2]=size.height();u.frame[3]=maxSigma;
-        u.options[0]=document->nodes.size();u.options[1]=document->selected;u.options[2]=document->bypass;u.options[3]=document->mask;
-        auto put=[](float *out,QVector3D v){out[0]=v.x();out[1]=v.y();out[2]=v.z();};
-        for(size_t i=0;i<document->nodes.size();i++) {
-            auto &n=document->nodes[i];auto &g=u.nodes[i];put(g.lift,n.lift.value());put(g.gamma,n.gamma.value());put(g.gain,n.gain.value());put(g.offset,n.offset.value());
-            g.basic[0]=n.exposure;g.basic[1]=n.contrast;g.basic[2]=n.pivot;g.basic[3]=n.saturation;
-            auto window=n.windowAt(document->time);g.state[0]=n.enabled;g.state[1]=n.mix;g.state[2]=window.enabled;g.state[3]=window.inverted;g.windowInfo[0]=window.feather;
-            auto inv=window.worldToLocal();std::memcpy(g.inverse,inv.constData(),64);
-        }
         QElapsedTimer uploadTimer;uploadTimer.start();
-        auto updates=rhi()->nextResourceUpdateBatch();updates->updateDynamicBuffer(uniformBuffer.get(),0,sizeof(u),&u);
+        auto updates=rhi()->nextResourceUpdateBatch();updates->updateDynamicBuffer(uniformBuffer.get(),0,sizeof(u),&u);updates->updateDynamicBuffer(colorTransformBuffer.get(),0,sizeof(transforms),&transforms);
         if(changed && !gpuActive && !indices.empty())updates->updateDynamicBuffer(indexBuffer.get(),0,int(indices.size()*4),indices.data());
         double uploadMs=uploadTimer.nsecsElapsed()/1e6;
         cb->beginPass(renderTarget(),QColor("#050709"),{1,0},updates);
@@ -206,6 +234,18 @@ void Viewport::render(QRhiCommandBuffer *cb) {
                 emit previewError(QString("示波器预览不可用：%1").arg(QString::fromUtf8(e.what())));
             }
         }
+        if(scopesRequested && !scopesDisabled && scopeReadback && !scopeReadback->pending()){
+            scopesRequested=false;const auto generation=sceneGeneration;
+            try{
+                scopeReadback->request(cb,colorTexture(),++scopeSequence,scopePlotSize,[this,generation](ScopeFrame frame){
+                    if(generation==sceneGeneration){setProperty("scopeLatencyMs",frame.latencyMs);emit scopesReady(std::move(frame));}
+                });
+            }catch(const std::exception &e){
+                scopesDisabled=true;setProperty("scopesError",QString::fromUtf8(e.what()));
+                emit scopesError(QString("示波器不可用：%1").arg(QString::fromUtf8(e.what())));
+            }
+        }
+        if(scopeReadback && scopeReadback->pending())QTimer::singleShot(16,this,[this]{if(scopeReadback && scopeReadback->pending())update();});
         if(preview && preview->pending())QTimer::singleShot(16,this,[this]{if(preview && preview->pending())update();});
         const auto &stats=temporalIndex.stats();
         setProperty("performance",QJsonObject{{"queryMs",queryMs},{"sortMs",sortMs},{"uploadRecordMs",uploadMs},
@@ -214,19 +254,101 @@ void Viewport::render(QRhiCommandBuffer *cb) {
         emit frameStats(drawnInstances,timer.nsecsElapsed()/1e6);
     } catch(const std::exception &e) {failed=true;emit error(QString::fromUtf8(e.what()));cb->beginPass(renderTarget(),Qt::black,{1,0});cb->endPass();}
 }
+static bool selectedWindow(const sl::Document *doc) {
+    return doc && doc->selected>=0 && doc->selected<int(doc->nodes.size()) && doc->nodes[doc->selected].selectedWindow>=0
+        && doc->nodes[doc->selected].selectedWindow<doc->nodes[doc->selected].windowCount() && doc->nodes[doc->selected].activeWindow().enabled;
+}
+static const sl::GizmoHandle *hitHandle(const sl::WindowGizmo &g,QPointF point) {
+    if(!g.valid)return nullptr;
+    for(auto i=g.handles.rbegin();i!=g.handles.rend();++i)
+        if(QLineF(i->point,point).length()<=9)return &*i;
+    // The shafts are drag targets too; exclude the center so free-plane movement
+    // remains easy to pick where the three arrows meet.
+    for(auto i=g.handles.rbegin();i!=g.handles.rend();++i)if(i->action==sl::GizmoAction::MoveAxis){
+        auto axis=i->point-g.center;double squared=QPointF::dotProduct(axis,axis);
+        if(squared<1)continue;
+        double t=QPointF::dotProduct(point-g.center,axis)/squared;
+        if(t>.22&&t<1&&QLineF(point,g.center+axis*t).length()<=6)return &*i;
+    }
+    return nullptr;
+}
+static bool worldAxisParameter(QPointF point,QSize size,const sl::Camera &camera,const QMatrix4x4 &projection,QVector3D center,int axis,double &parameter) {
+    bool invertible=false;auto inverse=(projection*camera.view()).inverted(&invertible);if(!invertible)return false;
+    const QVector3D farPoint=inverse.map(QVector3D(float(point.x()/std::max(1,size.width())*2-1),float(1-point.y()/std::max(1,size.height())*2),1));
+    const auto ray=(farPoint-camera.eye).normalized(),origin=camera.eye-center;
+    const double parallel=ray[axis],denominator=1-parallel*parallel;if(denominator<.002)return false;
+    parameter=(origin[axis]-parallel*QVector3D::dotProduct(ray,origin))/denominator;
+    return std::isfinite(parameter);
+}
 void Viewport::mousePressEvent(QMouseEvent *e) {
     setFocus();lastMouse=e->pos();draggingWindow=false;
-    if(document && document->nodes[document->selected].window.enabled && e->button()==Qt::LeftButton) {
-        auto &n=document->nodes[document->selected];n.window=n.windowAt(document->time);bool visible;auto c=project(n.window.center,&visible);
-        draggingWindow=(e->modifiers()&Qt::AltModifier) || (document->guides && visible && (c-e->position()).manhattanLength()<20);
+    if(windowEditingEnabled && selectedWindow(document) && e->button()==Qt::LeftButton) {
+        auto w=document->nodes[document->selected].windowAt(document->time);
+        auto g=sl::windowGizmo(w,camera,projection(),size());
+        auto h=document->guides?hitHandle(g,e->position()):nullptr;
+        if(h || (e->modifiers()&Qt::AltModifier)) {
+            if(windowEditStarted)windowEditStarted();
+            draggingWindow=true;dragDocument=document;dragNode=document->selected;dragWindowIndex=document->nodes[dragNode].selectedWindow;dragStart=e->position();dragWindow=w;dragGizmo=g;
+            dragHandle=h?*h:sl::GizmoHandle{g.center,sl::GizmoAction::Move,-1,{}};
+            document->nodes[dragNode].activeWindow()=w;e->accept();
+        }
     }
 }
 void Viewport::mouseMoveEvent(QMouseEvent *e) {
-    if(e->buttons()==Qt::NoButton)return;auto delta=e->pos()-lastMouse;lastMouse=e->pos();
+    if(e->buttons()==Qt::NoButton){
+        const sl::GizmoHandle *h=nullptr;
+        sl::WindowGizmo g;
+        if(windowEditingEnabled && selectedWindow(document) && document->guides){g=sl::windowGizmo(document->nodes[document->selected].windowAt(document->time),camera,projection(),size());h=hitHandle(g,e->position());}
+        setCursor(h?(h->action==sl::GizmoAction::Move?Qt::SizeAllCursor:h->action==sl::GizmoAction::Rotate?Qt::CrossCursor:(h->action==sl::GizmoAction::Feather || h->action==sl::GizmoAction::FeatherOuter)?Qt::PointingHandCursor:Qt::SizeFDiagCursor):Qt::ArrowCursor);
+        return;
+    }
+    auto delta=e->pos()-lastMouse;lastMouse=e->pos();
     QVector3D forward=(camera.target-camera.eye).normalized(),right=QVector3D::crossProduct(forward,camera.up).normalized(),up=QVector3D::crossProduct(right,forward).normalized();
     float dist=(camera.eye-camera.target).length(),scale=2*dist*std::tan(qDegreesToRadians(camera.fov*.5f))/std::max(1,height());
     if(draggingWindow) {
-        auto &w=document->nodes[document->selected].window;w.center+=right*(delta.x()*scale)-up*(delta.y()*scale);
+        if(!windowEditingEnabled || document!=dragDocument || !selectedWindow(document) || document->selected!=dragNode || document->nodes[dragNode].selectedWindow!=dragWindowIndex)return;
+        auto &w=document->nodes[dragNode].activeWindow();w=dragWindow;
+        auto movement=e->position()-dragStart;
+        switch(dragHandle.action){
+        case sl::GizmoAction::Move: {
+            float depth=std::max(.05f,QVector3D::dotProduct(dragWindow.center-camera.eye,forward));
+            float unit=2*depth*std::tan(qDegreesToRadians(camera.fov*.5f))/std::max(1,height());
+            if(e->modifiers()&Qt::ShiftModifier)w.center+=forward*(-movement.y()*unit);
+            else w.center+=right*(movement.x()*unit)-up*(movement.y()*unit);
+            break;
+        }
+        case sl::GizmoAction::MoveAxis: {
+            double start=0,current=0;
+            if(worldAxisParameter(dragStart,size(),camera,projection(),dragWindow.center,dragHandle.axis,start)
+                && worldAxisParameter(e->position(),size(),camera,projection(),dragWindow.center,dragHandle.axis,current))
+                w.center[dragHandle.axis]+=float(current-start);
+            break;
+        }
+        case sl::GizmoAction::Scale: {
+            auto start=QLineF(dragGizmo.center,dragStart).length();
+            float factor=start>1?QLineF(dragGizmo.center,e->position()).length()/start:1;
+            w.radius*=factor;break;
+        }
+        case sl::GizmoAction::Axis: {
+            auto axis=dragHandle.point-dragGizmo.center;double squared=QPointF::dotProduct(axis,axis);
+            if(squared>1)w.radius[dragHandle.axis]*=std::max(.001,1+QPointF::dotProduct(movement,axis)/squared);
+            break;
+        }
+        case sl::GizmoAction::Rotate: {
+            auto a=dragStart-dragGizmo.center,b=e->position()-dragGizmo.center;
+            float angle=qRadiansToDegrees(std::atan2(b.y(),b.x())-std::atan2(a.y(),a.x()));
+            w.rotation=(QQuaternion::fromAxisAndAngle(forward,angle)*QQuaternion::fromEulerAngles(dragWindow.rotation)).toEulerAngles();break;
+        }
+        case sl::GizmoAction::FeatherOuter: {
+            const float extent=dragHandle.direction.x()?dragGizmo.bounds.width()/2:dragGizmo.bounds.height()/2;
+            w.featherOut=std::clamp(dragWindow.featherOut+float(QPointF::dotProduct(movement,dragHandle.direction)/std::max(1.f,extent)),0.f,1.f);break;
+        }
+        case sl::GizmoAction::Feather: {
+            float extent=dragHandle.direction.x()?dragGizmo.bounds.width()/2:dragGizmo.bounds.height()/2;
+            w.feather=std::clamp(dragWindow.feather-float(QPointF::dotProduct(movement,dragHandle.direction)/std::max(1.f,extent)),0.f,1.f);break;
+        }
+        }
+        for(int k=0;k<3;++k)w.radius[k]=std::clamp(w.radius[k],.001f,10000.f);
         if(windowChanged)windowChanged();invalidate();return;
     }
     if(e->buttons()&Qt::RightButton || e->buttons()&Qt::MiddleButton || e->modifiers()&Qt::ShiftModifier) {
@@ -238,10 +360,13 @@ void Viewport::mouseMoveEvent(QMouseEvent *e) {
         camera.eye=camera.target+v;
     }invalidate(true);
 }
-void Viewport::mouseReleaseEvent(QMouseEvent *){draggingWindow=false;}
+void Viewport::mouseReleaseEvent(QMouseEvent *){
+    bool edited=draggingWindow;draggingWindow=false;dragNode=dragWindowIndex=-1;dragDocument=nullptr;
+    if(edited && windowEditFinished)windowEditFinished();
+}
 void Viewport::wheelEvent(QWheelEvent *e) {
     float factor=std::exp(-e->angleDelta().y()*.001f);
-    if((e->modifiers()&Qt::AltModifier) && document && document->nodes[document->selected].window.enabled) {
-        auto &n=document->nodes[document->selected];n.window=n.windowAt(document->time);auto &r=n.window.radius;r*=factor;for(int k=0;k<3;k++)r[k]=std::clamp(r[k],.001f,10000.f);if(windowChanged)windowChanged();invalidate();
+    if(windowEditingEnabled && (e->modifiers()&Qt::AltModifier) && selectedWindow(document)) {
+        auto &n=document->nodes[document->selected];n.activeWindow()=n.windowAt(document->time);auto &r=n.activeWindow().radius;r*=factor;for(int k=0;k<3;k++)r[k]=std::clamp(r[k],.001f,10000.f);if(windowChanged)windowChanged();invalidate();
     } else {auto dir=camera.eye-camera.target;camera.eye=camera.target+dir.normalized()*std::clamp(dir.length()*factor,.1f,10000.f);invalidate(true);}e->accept();
 }

@@ -1,13 +1,20 @@
 #version 440
+#extension GL_GOOGLE_include_directive : require
 layout(location=0) in float splatIndex;
 layout(location=0) out vec2 local;
 layout(location=1) out vec4 color;
+struct WindowGpu {
+    vec4 state; // enabled, inverted, inward feather, outward feather
+    vec4 info; // shape (0 ellipsoid, 1 box, 2 cylinder)
+    mat4 worldToWindow;
+};
 struct GradeNode {
     vec4 lift; vec4 gamma; vec4 gain; vec4 offset;
     vec4 basic; // exposure, contrast, pivot, saturation
-    vec4 state; // enabled, mix, window enabled, invert
-    vec4 windowInfo; // feather
-    mat4 worldToWindow;
+    vec4 balanceTone; // temperature, tint, shadows, highlights
+    vec4 chroma; // color boost, hue degrees, luminance mix percent, reserved
+    vec4 state; // enabled, mix, window count, selected window
+    WindowGpu windows[8];
 };
 layout(std140,binding=0) uniform Params {
     mat4 view; mat4 projection; mat4 correction;
@@ -16,20 +23,71 @@ layout(std140,binding=0) uniform Params {
     GradeNode nodes[16];
 } u;
 layout(binding=1) uniform sampler2D sourceData;
+struct ColorTransformGpu { vec4 state; mat4 matrix; };
+layout(std140,binding=2) uniform ColorTransforms { ColorTransformGpu nodes[16]; } cst;
+#include "colortransform.glsl"
+vec3 applyCst(vec3 rgb,int index) {
+    ColorTransformGpu effect=cst.nodes[index];
+    if(effect.state.x<.5 || effect.state.w>.5)return rgb;
+    int inputTransfer=int(effect.state.y),outputTransfer=int(effect.state.z);
+    // Bound each stage before matrix multiplication: exp overflow must not
+    // turn an exact zero matrix coefficient into 0*infinity / NaN.
+    vec3 linear=clamp(vec3(cstDecode(rgb.r,inputTransfer),cstDecode(rgb.g,inputTransfer),cstDecode(rgb.b,inputTransfer)),vec3(-60000),vec3(60000));
+    linear=clamp(mat3(effect.matrix)*linear,vec3(-60000),vec3(60000));
+    return clamp(vec3(cstEncode(linear.r,outputTransfer),cstEncode(linear.g,outputTransfer),cstEncode(linear.b,outputTransfer)),vec3(-60000),vec3(60000));
+}
 vec4 data(int index) { return texelFetch(sourceData,ivec2(index%2048,index/2048),0); }
-float windowWeight(GradeNode n,vec3 p) {
-    if(n.state.z<.5) return 1.;
-    float d=length((n.worldToWindow*vec4(p,1)).xyz);
-    float x=clamp((1.-d)/max(.0001,n.windowInfo.x),0.,1.);
-    float w=x*x*(3.-2.*x);return n.state.w>.5?1.-w:w;
+float windowWeight(WindowGpu window,vec3 p) {
+    if(window.state.x<.5) return 1.;
+    vec3 localPoint=(window.worldToWindow*vec4(p,1)).xyz;
+    int shape=int(window.info.x);
+    float d=shape==1?max(max(abs(localPoint.x),abs(localPoint.y)),abs(localPoint.z))
+        :shape==2?max(length(localPoint.xy),abs(localPoint.z)):length(localPoint);
+    float x=clamp((1.+window.state.w-d)/max(.0001,window.state.z+window.state.w),0.,1.);
+    float w=x*x*(3.-2.*x);return window.state.y>.5?1.-w:w;
+}
+float nodeWindowWeight(GradeNode n,vec3 p) {
+    float weight=0.;bool enabled=false;
+    for(int i=0;i<int(n.state.z);++i) {
+        if(n.windows[i].state.x<.5)continue;
+        enabled=true;weight=max(weight,windowWeight(n.windows[i],p));
+    }
+    return enabled?weight:1.;
+}
+vec3 gradeLGG(vec3 c,vec3 lift,vec3 gamma,vec3 gain,vec3 offset) {
+    vec3 x=c*exp2(gain)+lift*(1.-c);
+    return sign(x)*exp2(min(log2(max(abs(x),vec3(1e-30)))*exp2(-gamma),vec3(log2(60000.))))+offset;
 }
 vec3 grade(vec3 c,GradeNode n) {
-    c=clamp(c,vec3(-60000),vec3(60000))*exp2(n.basic.x);
-    vec3 x=c*exp2(n.gain.xyz)+n.lift.xyz*(1.-c);
-    c=sign(x)*exp2(min(log2(max(abs(x),vec3(1e-30)))*exp2(-n.gamma.xyz),vec3(log2(60000.))))+n.offset.xyz;
+    const vec3 luma=vec3(.2126,.7152,.0722);
+    c=clamp(c,vec3(-60000),vec3(60000));
+    if(n.balanceTone.x!=0. || n.balanceTone.y!=0.) {
+        vec3 gains=exp2(vec3(n.balanceTone.x*.0025+n.balanceTone.y*.00125,-n.balanceTone.y*.0025,
+                            -n.balanceTone.x*.0025+n.balanceTone.y*.00125));
+        c*=gains/dot(gains,luma);
+    }
+    c*=exp2(n.basic.x);
+    vec3 inputColor=c;
+    c=gradeLGG(inputColor,n.lift.xyz,n.gamma.xyz,n.gain.xyz,n.offset.xyz);
+    if(n.chroma.z<100.) {
+        vec3 masters=gradeLGG(inputColor,vec3(n.lift.w),vec3(n.gamma.w),vec3(n.gain.w),vec3(n.offset.w));
+        c+=vec3((dot(masters,luma)-dot(c,luma))*(1.-n.chroma.z*.01));
+    }
     c=(c-n.basic.z)*n.basic.y+n.basic.z;
-    float y=dot(c,vec3(.2126,.7152,.0722));
-    return clamp(vec3(y)+(c-y)*n.basic.w,vec3(-60000),vec3(60000));
+    float y=dot(c,luma);
+    if(n.balanceTone.z!=0. || n.balanceTone.w!=0.) {
+        float positiveY=max(0.,y);
+        c*=exp2(2.*(n.balanceTone.z*.01*(1.-smoothstep(0.,.5,positiveY))+n.balanceTone.w*.01*smoothstep(.5,1.,positiveY)));
+        y=dot(c,luma);
+    }
+    vec3 chroma=c-vec3(y);
+    if(n.chroma.y!=0.) {
+        float angle=n.chroma.y*.017453292519943295;
+        chroma=chroma*cos(angle)+cross(normalize(luma),chroma)*sin(angle);
+    }
+    float saturation=n.basic.w;
+    if(n.chroma.x!=0.)saturation*=1.+n.chroma.x*.01*(1.-clamp(length(chroma)/max(abs(y),.0001),0.,1.));
+    return clamp(vec3(y)+chroma*saturation,vec3(-60000),vec3(60000));
 }
 void main() {
     local=vec2(0);color=vec4(0);gl_Position=vec4(2,2,2,1);
@@ -68,13 +126,14 @@ void main() {
     if(u.options.z<.5) {
         for(int n=0;n<int(u.options.x);n++) {
             if(u.nodes[n].state.x>.5) {
-                float weight=windowWeight(u.nodes[n],p)*u.nodes[n].state.y;
-                if(weight>0.)rgb=mix(rgb,grade(rgb,u.nodes[n]),weight);
+                float weight=nodeWindowWeight(u.nodes[n],p)*u.nodes[n].state.y;
+                if(weight>0.)rgb=mix(rgb,applyCst(grade(rgb,u.nodes[n]),n),weight);
             }
         }
     }
     if(u.options.w>.5) {
-        float weight=windowWeight(u.nodes[int(u.options.y)],p);
+        int selected=int(u.options.y);
+        float weight=windowWeight(u.nodes[selected].windows[int(u.nodes[selected].state.w)],p);
         rgb=mix(vec3(dot(rgb,vec3(.2126,.7152,.0722))*.15),vec3(.12,.95,.65),weight);
     }
     color=vec4(clamp(rgb,vec3(-60000),vec3(60000)),alpha);

@@ -1,6 +1,8 @@
 #pragma once
 #include "model.h"
 #include "visibility.h"
+#include "windowgizmo.h"
+#include "scopes.h"
 #include <QRhiWidget>
 #include <QPoint>
 #include <functional>
@@ -18,6 +20,7 @@ public:
     explicit Viewport(QWidget *parent=nullptr);
     ~Viewport() override;
     sl::Document *document=nullptr;
+    bool windowEditingEnabled=true;
     std::shared_ptr<sl::Scene> scene;
     sl::Camera camera;
     float maxSigma=.06f;
@@ -25,16 +28,22 @@ public:
     void invalidate(bool sort=false);
     void resetCamera();
     void requestPreview();
+    void requestScopes(QSize plotSize);
     void setSortBackend(QString backend);
     QMatrix4x4 projection() const;
     QPointF project(QVector3D p,bool *visible=nullptr) const;
     std::function<void()> windowChanged;
+    std::function<void()> windowEditStarted,windowEditFinished;
+    bool windowEditInProgress() const { return draggingWindow; }
+    bool windowTransformEdit() const { return !draggingWindow || (dragHandle.action!=sl::GizmoAction::Feather && dragHandle.action!=sl::GizmoAction::FeatherOuter); }
 signals:
     void frameStats(int visible,double milliseconds);
     void error(QString message);
     void previewReady(QImage image);
     void contentChanged();
     void previewError(QString message);
+    void scopesReady(ScopeFrame frame);
+    void scopesError(QString message);
 protected:
     void initialize(QRhiCommandBuffer *) override;
     void render(QRhiCommandBuffer *) override;
@@ -48,13 +57,17 @@ private:
     void sortVisible(std::span<const uint32_t> candidates);
     void uploadScene(QRhiCommandBuffer *);
     QRhi *owner=nullptr;
-    std::unique_ptr<QRhiBuffer> indexBuffer,uniformBuffer;
+    std::unique_ptr<QRhiBuffer> indexBuffer,uniformBuffer,colorTransformBuffer;
     std::unique_ptr<QRhiTexture> texture;
     std::unique_ptr<QRhiSampler> sampler;
     std::unique_ptr<QRhiShaderResourceBindings> bindings;
     std::unique_ptr<QRhiGraphicsPipeline> pipeline;
     std::unique_ptr<sl::GpuSort> gpuSort;
     std::unique_ptr<PreviewReadback> preview;
+    std::unique_ptr<ScopeReadback> scopeReadback;
+    QSize scopePlotSize{512,320};
+    bool scopesRequested=false, scopesDisabled=false;
+    quint64 scopeSequence=0;
     sl::TemporalVisibilityIndex temporalIndex;
     QString sortBackend;
     bool gpuAvailable=false, gpuActive=false, previewRequested=false;
@@ -69,4 +82,10 @@ private:
     GuideOverlay *overlay;
     QPoint lastMouse;
     bool draggingWindow=false;
+    int dragNode=-1, dragWindowIndex=-1;
+    sl::Document *dragDocument=nullptr;
+    QPointF dragStart;
+    sl::Window dragWindow;
+    sl::WindowGizmo dragGizmo;
+    sl::GizmoHandle dragHandle;
 };

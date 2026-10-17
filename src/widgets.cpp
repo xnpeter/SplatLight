@@ -1,5 +1,10 @@
+#include "scopes.h"
 #include "widgets.h"
 #include <QPainter>
+#include <QDrag>
+#include <QMimeData>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QPainterPath>
 #include <QMouseEvent>
 #include <QWheelEvent>
@@ -7,6 +12,11 @@
 #include <QLineEdit>
 #include <QConicalGradient>
 #include <QRadialGradient>
+#include <QToolButton>
+#include <QResizeEvent>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QKeyEvent>
 #include <algorithm>
 #include <cmath>
 
@@ -47,9 +57,85 @@ bool LadderSpinBox::eventFilter(QObject *o,QEvent *e){
     }
     return QDoubleSpinBox::eventFilter(o,e);
 }
+ParameterControl::ParameterControl(QString text,double minimum,double maximum,double step,int decimals,QWidget *parent):QWidget(parent) {
+    setMinimumWidth(110);setFixedHeight(25);setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);setCursor(Qt::SizeHorCursor);
+    auto layout=new QHBoxLayout(this);layout->setContentsMargins(3,1,3,1);layout->setSpacing(4);
+    caption=new QLabel(text,this);caption->setObjectName("parameter_label");caption->setStyleSheet("color:#a6a6ac;font-size:9px;");caption->setCursor(Qt::SizeHorCursor);layout->addWidget(caption,1);
+    number=new LadderSpinBox(this);number->setObjectName("parameter_value");number->setRange(minimum,maximum);number->setSingleStep(step);number->setDecimals(decimals);
+    number->setKeyboardTracking(false);number->setButtonSymbols(QAbstractSpinBox::NoButtons);number->setAlignment(Qt::AlignCenter);number->setFixedHeight(21);number->setMinimumWidth(40);number->setMaximumWidth(57);
+    number->setStyleSheet("QDoubleSpinBox {background:#1d1e21;border:1px solid #131417;border-radius:2px;padding:1px 2px;color:#c8c8ca;font-size:10px;} QDoubleSpinBox:focus {border-color:#8b8b91;}");
+    layout->addWidget(number);editor=number->findChild<QLineEdit*>();setFocusProxy(number);number->setAccessibleName(text);
+    setToolTip(text+" · 在名称或数值上左右拖动 · Shift 精调 · 单击输入数值");number->setToolTip({});caption->setToolTip({});
+    // Install after LadderSpinBox's filter so focused values still support scrubbing.
+    for(QObject *target:{static_cast<QObject*>(this),static_cast<QObject*>(caption),static_cast<QObject*>(number),static_cast<QObject*>(editor)})target->installEventFilter(this);
+    connect(number,qOverload<double>(&QDoubleSpinBox::valueChanged),this,&ParameterControl::valueChanged);
+    connect(number,&QDoubleSpinBox::editingFinished,this,[this]{if(!scrubbing)finishEdit();});
+}
+double ParameterControl::value() const {return number->value();}
+void ParameterControl::setValue(double value){number->setValue(value);}
+void ParameterControl::setDefaultValue(double value){
+    defaultValue=std::clamp(value,number->minimum(),number->maximum());hasDefaultValue=true;
+}
+void ParameterControl::setCompactLayout(){
+    auto row=static_cast<QHBoxLayout*>(layout());row->setStretch(0,0);row->setAlignment(Qt::AlignCenter);
+    caption->setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Preferred);number->setFixedWidth(57);
+}
+void ParameterControl::beginEdit(){if(!transaction){transaction=true;emit editStarted();}}
+void ParameterControl::finishEdit(){if(transaction){transaction=false;emit editFinished();}}
+bool ParameterControl::eventFilter(QObject *object,QEvent *event){
+    switch(event->type()){
+    case QEvent::MouseButtonPress: {
+        auto mouse=static_cast<QMouseEvent*>(event);if(mouse->button()!=Qt::LeftButton)break;
+        // Do not commit pending text here: this press may be the first half of
+        // a reset double click. A drag commits it only after crossing the threshold.
+        pressed=true;scrubbing=false;pressGlobal=mouse->globalPosition();pressValue=number->value();return true;
+    }
+    case QEvent::MouseMove: {
+        if(!pressed)break;auto mouse=static_cast<QMouseEvent*>(event);
+        double dx=mouse->globalPosition().x()-pressGlobal.x();
+        if(!scrubbing&&std::abs(dx)>3){number->interpretText();finishEdit();pressValue=number->value();scrubbing=true;beginEdit();}
+        if(scrubbing){double step=number->singleStep()*(mouse->modifiers()&Qt::ShiftModifier?.1:1.);number->setValue(pressValue+dx*step);}
+        return true;
+    }
+    case QEvent::MouseButtonRelease: {
+        auto mouse=static_cast<QMouseEvent*>(event);if(mouse->button()!=Qt::LeftButton||!pressed)break;
+        pressed=false;if(scrubbing){scrubbing=false;finishEdit();}else{editor->setFocus(Qt::MouseFocusReason);number->selectAll();}return true;
+    }
+    case QEvent::MouseButtonDblClick: {
+        auto mouse=static_cast<QMouseEvent*>(event);if(mouse->button()!=Qt::LeftButton)break;
+        pressed=false;scrubbing=false;
+        if(hasDefaultValue){
+            // setValue also discards uncommitted editor text, avoiding a transient
+            // typed value before reset. Reuse any active typing transaction.
+            if(number->value()!=defaultValue){beginEdit();number->setValue(defaultValue);}
+            else number->setValue(number->value());
+            finishEdit();
+        }
+        editor->setFocus(Qt::MouseFocusReason);number->selectAll();return true;
+    }
+    case QEvent::KeyPress: {
+        auto key=static_cast<QKeyEvent*>(event);int k=key->key();
+        if(k==Qt::Key_Escape){if(transaction){number->setValue(number->value());finishEdit();}return true;}
+        bool edit=k==Qt::Key_Backspace||k==Qt::Key_Delete||k==Qt::Key_Up||k==Qt::Key_Down||key->matches(QKeySequence::Paste)||key->matches(QKeySequence::Cut)||key->matches(QKeySequence::Undo)||key->matches(QKeySequence::Redo);
+        if(!key->text().isEmpty()&&!(key->modifiers()&(Qt::ControlModifier|Qt::MetaModifier|Qt::AltModifier))&&k!=Qt::Key_Return&&k!=Qt::Key_Enter&&k!=Qt::Key_Tab)edit=true;
+        if(edit)beginEdit();break;
+    }
+    case QEvent::InputMethod:beginEdit();break;
+    case QEvent::Wheel: {
+        auto wheel=static_cast<QWheelEvent*>(event);if(!wheel->angleDelta().y())break;
+        beginEdit();double step=number->singleStep()*(wheel->modifiers()&Qt::ShiftModifier?.1:1.);number->setValue(number->value()+wheel->angleDelta().y()/120.*step);finishEdit();wheel->accept();return true;
+    }
+    default:break;
+    }
+    return QWidget::eventFilter(object,event);
+}
 ColorWheel::ColorWheel(QString t,float s,QWidget *p):QWidget(p),title(t),sensitivity(s) {
     setMinimumSize(110,142);setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
-    setToolTip("拖动色轮调整偏色 · Shift 精细调整 · 双击色轮复位偏色\n拖动底部刻度轮调整主控");
+    setToolTip("拖动色轮调整偏色 · Shift 精细调整 · 双击色轮复位偏色\n拖动底部刻度轮调整主控；外圈亮弧随主控数值变化\n右上角复位按钮同时复位本色轮偏色和主控");
+    resetButton=new QToolButton(this);resetButton->setText("↶");resetButton->setAutoRaise(true);resetButton->setFixedSize(18,18);
+    resetButton->setCursor(Qt::PointingHandCursor);resetButton->setToolTip("复位 "+title+" 的偏色和主控");resetButton->setAccessibleName(title+" reset");
+    resetButton->setStyleSheet("QToolButton {color:#aaaab0;border:0;font-size:15px;background:transparent;} QToolButton:hover {color:white;background:#414249;border-radius:3px;}");
+    connect(resetButton,&QToolButton::clicked,this,&ColorWheel::resetRequested);
     disc=QImage(240,240,QImage::Format_ARGB32_Premultiplied);disc.fill(Qt::transparent);
     for(int y=0;y<240;y++)for(int x=0;x<240;x++) {
         float dx=(x-119.5f)/119,dy=(119.5f-y)/119,r=std::hypot(dx,dy);
@@ -61,6 +147,7 @@ ColorWheel::ColorWheel(QString t,float s,QWidget *p):QWidget(p),title(t),sensiti
 QRectF ColorWheel::discRect() const {float size=std::max(48,std::min({width()-34,height()-57,112}));return {(width()-size)/2.f,24,size,size};}
 QRectF ColorWheel::rollerRect() const {return {12.,double(height()-16),double(width()-24),10.};}
 void ColorWheel::setValue(const sl::Wheel &w){value=w;update();}
+void ColorWheel::resizeEvent(QResizeEvent *e){QWidget::resizeEvent(e);resetButton->move(width()-23,0);}
 void ColorWheel::paintEvent(QPaintEvent *) {
     QPainter p(this);p.setRenderHint(QPainter::Antialiasing);p.setPen(label);p.setFont(QFont("Arial",10));p.drawText(QRect(0,0,width(),20),Qt::AlignCenter,title);
     auto d=discRect();auto c=d.center();float r=d.width()/2;
@@ -68,7 +155,20 @@ void ColorWheel::paintEvent(QPaintEvent *) {
     p.drawImage(d,disc);
     QConicalGradient rainbow(c,120);for(int i=0;i<=12;i++)rainbow.setColorAt(i/12.,QColor::fromHsvF(i==12?0:i/12.,1,1));
     p.setBrush(Qt::NoBrush);p.setPen(QPen(QBrush(rainbow),2.5));p.drawEllipse(d.adjusted(3,3,-3,-3));
-    p.setPen(QPen(QColor("#8b8b8e"),2.5,Qt::SolidLine,Qt::RoundCap));p.drawArc(d.adjusted(-5,-5,5,5),-90*16,265*16);
+    auto ring=d.adjusted(-5,-5,5,5);
+    p.setPen(QPen(QColor("#090a0c"),4.0));p.drawEllipse(ring);
+    // Qt angles increase counterclockwise. Keep the dim endpoint fixed and
+    // sweep clockwise to the bright endpoint; only that endpoint follows master.
+    // Neutral: right semicircle for Lift/Gamma/Offset, left for Gain.
+    const float start=title=="Gain"?270.f:90.f;
+    const float span=std::clamp(180.f+value.master*45.f,4.f,356.f);
+    constexpr int segments=100;
+    for(int i=0;i<segments;i++){
+        float t=(i+.5f)/segments,fade=std::pow(t,.8f);
+        int luminance=int(38+210*fade);
+        p.setPen(QPen(QColor(luminance,luminance,luminance),1.2+1.7*fade,Qt::SolidLine,Qt::RoundCap));
+        p.drawArc(ring,int((start-span*i/segments)*16),-std::max(1,int(span/segments*16)+1));
+    }
     p.setPen(QPen(QColor(200,200,200,65),.8));p.drawLine(QPointF(c.x()-r+5,c.y()),QPointF(c.x()+r-5,c.y()));p.drawLine(QPointF(c.x(),c.y()-r+5),QPointF(c.x(),c.y()+r-5));
     // Rotate the opponent-axis display 120 degrees: red upper-left, green lower-left, blue right.
     QPointF direction((-.5f*value.x-.8660254f*value.y)/sensitivity,(-.8660254f*value.x+.5f*value.y)/sensitivity);float length=std::hypot(direction.x(),direction.y());if(length>1)direction/=length;
@@ -91,8 +191,14 @@ void ColorWheel::move(QPointF pt,Qt::KeyboardModifiers mods) {
 }
 void ColorWheel::mouseDoubleClickEvent(QMouseEvent *e){if(!discRect().adjusted(-8,-8,8,8).contains(e->position()))return;value.x=value.y=0;update();emit valueChanged(0,0);}
 
-NodeGraph::NodeGraph(QWidget *p):QWidget(p){setMinimumSize(270,160);setFocusPolicy(Qt::StrongFocus);setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);setToolTip("点击选择节点 · 拖动排列（不改变处理顺序） · 双击改名 · 右键节点菜单\n滚轮缩放 · 拖动空白区域或中键平移 · 双击空白自动排列");}
+EffectLibrary::EffectLibrary(QWidget *p):QListWidget(p){setDragEnabled(true);setSelectionMode(QAbstractItemView::SingleSelection);}
+void EffectLibrary::startDrag(Qt::DropActions){if(!currentItem())return;auto mime=new QMimeData;mime->setData("application/x-splatlight-cst","cst");auto drag=new QDrag(this);drag->setMimeData(mime);drag->exec(Qt::CopyAction);}
+void NodeGraph::dragEnterEvent(QDragEnterEvent *e){if(e->mimeData()->hasFormat("application/x-splatlight-cst"))e->acceptProposedAction();}
+void NodeGraph::dragMoveEvent(QDragMoveEvent *e){if(e->mimeData()->hasFormat("application/x-splatlight-cst")&&hit(scenePoint(e->position()))>=0)e->acceptProposedAction();else e->ignore();}
+void NodeGraph::dropEvent(QDropEvent *e){int i=hit(scenePoint(e->position()));if(i>=0&&e->mimeData()->hasFormat("application/x-splatlight-cst")){emit effectDropped(i);e->acceptProposedAction();}}
+NodeGraph::NodeGraph(QWidget *p):QWidget(p){setAcceptDrops(true);setMinimumSize(270,160);setFocusPolicy(Qt::StrongFocus);setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);setToolTip("点击选择节点 · 拖动排列（不改变处理顺序） · 双击改名 · 右键节点菜单\n滚轮缩放 · 拖动空白区域或中键平移 · 双击空白自动排列");}
 void NodeGraph::setThumbnail(const QImage &image){thumbnail=image.scaled(180,100,Qt::KeepAspectRatio,Qt::SmoothTransformation);update();}
+QPoint NodeGraph::nodeCenter(int index) const {return (pan+card(index).center()*scale()).toPoint();}
 void NodeGraph::resetLayout(){positions.clear();pan=QPointF();zoom=1;update();}
 float NodeGraph::scale() const {int columns=std::max(1,(width()-110)/124),count=document?int(document->nodes.size()):1,rows=(count+columns-1)/columns;float fit=std::min(1.f,(height()-40.f)/std::max(100.f,rows*105.f));return zoom*std::max(.20f,fit);}
 QPointF NodeGraph::scenePoint(QPointF point) const {return (point-pan)/scale();}
@@ -114,6 +220,7 @@ void NodeGraph::paintEvent(QPaintEvent *) {
         if(!thumbnail.isNull()){p.save();p.setClipRect(preview);p.setOpacity(n.enabled?1.:.3);QSizeF sz=thumbnail.size();sz.scale(preview.size(),Qt::KeepAspectRatio);p.drawImage(QRectF(preview.center()-QPointF(sz.width()/2,sz.height()/2),sz),thumbnail);p.restore();}
         p.setPen(QPen(n.enabled?QColor("#86aeca"):QColor("#55565a"),2));p.drawLine(preview.bottomLeft()+QPointF(0,3),preview.bottomRight()+QPointF(0,3));
         p.setPen(n.enabled?label:QColor("#78797b"));p.setFont(QFont("Arial",9));p.drawText(r.adjusted(6,46,-5,-2),Qt::AlignLeft|Qt::AlignVCenter,QString("%1").arg(i+1,2,10,QChar('0')));
+        if(n.cst){p.setPen(n.cst->enabled?QColor("#90c8ed"):QColor("#777880"));p.setFont(QFont("Arial",8,QFont::Bold));p.drawText(r.adjusted(43,46,-5,-2),Qt::AlignRight|Qt::AlignVCenter,"FX");}
         p.setFont(QFont("Arial",8));p.drawText(QRectF(r.x()-10,r.bottom()+6,r.width()+20,17),Qt::AlignCenter,p.fontMetrics().elidedText(n.name,Qt::ElideRight,105));
         for(int row=0;row<2;row++){QColor col=row?QColor("#24b4df"):QColor("#91c83f");p.setPen(QPen(QColor("#15161a"),.8));p.setBrush(col);QPointF a(r.left()-7,r.top()+22+22*row);p.drawPolygon(QPolygonF{a+QPointF(-3,-4),a+QPointF(4,0),a+QPointF(-3,4)});p.drawRect(QRectF(r.right()+3,r.top()+18+22*row,7,7));}
         if(!n.enabled){p.setPen(QPen(QColor("#aaaab0"),1));p.drawLine(preview.topLeft(),preview.bottomRight());}
@@ -134,23 +241,57 @@ void NodeGraph::mouseReleaseEvent(QMouseEvent *){dragging=-1;panning=false;unset
 void NodeGraph::mouseDoubleClickEvent(QMouseEvent *e){int i=hit(scenePoint(e->position()));if(i>=0)emit rename(i);else if(e->button()==Qt::LeftButton)resetLayout();}
 void NodeGraph::wheelEvent(QWheelEvent *e){auto before=scenePoint(e->position());zoom=std::clamp(zoom*std::pow(1.0015f,float(e->angleDelta().y())),.3f,3.f);pan=e->position()-before*scale();update();e->accept();}
 
-ScopesWidget::ScopesWidget(QWidget *p):QWidget(p){setMinimumSize(220,150);setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);}
-void ScopesWidget::setImage(const QImage &image){source=image.scaled(420,240,Qt::IgnoreAspectRatio,Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);rebuild();update();}
-void ScopesWidget::setMode(int m){mode=m==1?1:0;rebuild();update();}
-void ScopesWidget::rebuild(){
-    trace=QImage(768,384,QImage::Format_RGB32);trace.fill(Qt::black);if(source.isNull())return;
-    // Accumulate the actual displayed image into RGB density histograms.
-    std::vector<unsigned short> bins(768*384*3,0);
-    for(int y=0;y<source.height();y++){auto row=reinterpret_cast<const QRgb*>(source.constScanLine(y));for(int x=0;x<source.width();x++){int channels[3]={qRed(row[x]),qGreen(row[x]),qBlue(row[x])};for(int c=0;c<3;c++){int xx=mode?c*256+x*255/std::max(1,source.width()-1):x*767/std::max(1,source.width()-1);int yy=383-channels[c]*383/255;auto &v=bins[(yy*768+xx)*3+c];if(v<65000)v++;}}}
-    for(int y=0;y<384;y++){auto row=reinterpret_cast<QRgb*>(trace.scanLine(y));for(int x=0;x<768;x++){int v[3];for(int c=0;c<3;c++)v[c]=std::min(255,int(48*std::log1p(bins[(y*768+x)*3+c])));row[x]=qRgb(v[0],v[1],v[2]);}}
-}
+#include <QMenu>
+#include "cie1931_locus.h"
+#include <QActionGroup>
+ScopesWidget::ScopesWidget(QWidget *p):QWidget(p){setMinimumSize(220,150);setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);setToolTip("Full viewer pixels, 1024 numeric RGB levels. CIE xy assumes linear Rec.709 RGB primaries; source colorimetry is not calibrated. Histogram height is logarithmic. Numeric RGB bins clamp values to [0,1]; negative/overrange pixels are counted separately, nonfinite pixels excluded. CIE conversion clamps negative RGB to zero. Spectral-locus reference: CIE 2019, DOI 10.25039/CIE.DS.mifmy4x4, 5 nm samples, CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/).");}
+void ScopesWidget::setImage(const QImage &){ }
+void ScopesWidget::setFrame(const ScopeFrame &f){plots=f.plots;sourceSize=f.sourceSize;negative=f.negative;overrange=f.overrange;nonfinite=f.nonfinite;latencyMs=f.latencyMs;update();}
+void ScopesWidget::setMode(int m){mode=std::clamp(m,0,4);cellModes[0]=mode;update();}
+void ScopesWidget::setCellMode(int cell,int type){if(cell<0||cell>=4)return;cellModes[cell]=std::clamp(type,0,4);if(cell==0)mode=cellModes[0];update();}
+int ScopesWidget::cellMode(int cell)const{return cell>=0&&cell<4?cellModes[cell]:-1;}
+void ScopesWidget::setLayoutCount(int n){layoutCount=n==4?4:n==2?2:1;update();}
+QSize ScopesWidget::requestedPlotSize()const{int cols=layoutCount==1?1:2,rows=layoutCount==4?2:1;return QSize(std::clamp(int((width()/cols-48)*devicePixelRatioF()),256,2048),std::clamp(int((height()/rows-60)*devicePixelRatioF()),256,1024));}
 void ScopesWidget::paintEvent(QPaintEvent *){
-    QPainter p(this);p.fillRect(rect(),Qt::black);QRectF area(40,10,width()-50,height()-29);p.setFont(QFont("Arial",9));
-    if(!trace.isNull())p.drawImage(area,trace);
-    for(int i=0;i<=8;i++){float y=area.top()+area.height()*i/8;int val=i==0?1023:1024-i*128;p.setPen(QColor("#4f4310"));p.drawLine(QPointF(area.left(),y),QPointF(area.right(),y));p.setPen(QColor("#ae961b"));p.drawText(QRectF(0,y-7,33,14),Qt::AlignRight|Qt::AlignVCenter,QString::number(val));}
-    p.setPen(QColor("#756415"));for(int i=0;i<=48;i++){float x=area.left()+area.width()*i/48;p.drawLine(QPointF(x,area.bottom()),QPointF(x,area.bottom()+4));}
-    if(source.isNull()){p.setPen(QColor("#747478"));p.drawText(area,Qt::AlignCenter,"Waiting for viewer image");}
-    if(mode){p.setPen(QColor("#37373b"));for(int i=1;i<3;i++){float x=area.left()+area.width()*i/3;p.drawLine(QPointF(x,area.top()),QPointF(x,area.bottom()));}p.setFont(QFont("Arial",8));for(int i=0;i<3;i++){p.setPen(i==0?QColor("#b56666"):i==1?QColor("#72b481"):QColor("#6488bd"));p.drawText(QRectF(area.left()+area.width()*i/3,area.bottom()+4,area.width()/3,14),Qt::AlignCenter,QString("RGB").mid(i,1));}}
+ QPainter p(this);p.fillRect(rect(),QColor("#111216"));p.setFont(QFont("Arial",9));
+ const QStringList names={"Waveform RGB","RGB Parade","Vectorscope Cb/Cr","Histogram RGB · log","CIE xy · linear Rec.709 assumption"};
+ int cols=layoutCount==1?1:2,rows=layoutCount==4?2:1;
+ for(int cell=0;cell<layoutCount;cell++){
+  int type=cellModes[cell];
+  QRectF outer((cell%cols)*width()/double(cols),(cell/cols)*height()/double(rows),width()/double(cols),height()/double(rows));QRectF area=outer.adjusted(38,25,-10,-28);
+  if(type==2||type==4){const double ratio=type==2?1.:8./9.;const double h=std::min(area.height(),area.width()/ratio),w=h*ratio;area=QRectF(area.center().x()-w/2,area.center().y()-h/2,w,h);}
+  p.setPen(QColor("#b8b9bf"));p.drawText(outer.adjusted(8,2,-26,0),Qt::AlignTop|Qt::AlignLeft,p.fontMetrics().elidedText(names[type],Qt::ElideRight,std::max(0,int(outer.width()-34))));
+  p.setBrush(QColor("#a4a6af"));p.setPen(Qt::NoPen);const QPointF arrow(outer.right()-14,12+outer.top());p.drawPolygon(QPolygonF{arrow+QPointF(-4,-2),arrow+QPointF(4,-2),arrow+QPointF(0,2)});p.setBrush(Qt::NoBrush);
+  if(!plots[type].isNull())p.drawImage(area,plots[type]);else{p.setPen(QColor("#747478"));p.drawText(area,Qt::AlignCenter,"Waiting for full precision viewer samples");}
+  p.setPen(QColor("#45464d"));p.drawRect(area);
+  if(type<2){for(int i=0;i<=4;i++){double y=area.top()+area.height()*i/4.;p.setPen(QColor(100,100,110,100));p.drawLine(QPointF(area.left(),y),QPointF(area.right(),y));p.setPen(QColor("#9799a2"));p.drawText(QRectF(outer.left(),y-7,33,14),Qt::AlignRight|Qt::AlignVCenter,QString::number(1023-i*1023/4));}}
+  if(type==1){for(int c=0;c<3;c++){p.setPen(QColor("#8c8e96"));p.drawText(QRectF(area.left()+area.width()*c/3,area.bottom()+2,area.width()/3,14),Qt::AlignCenter,QString("RGB").mid(c,1));}}
+  if(type==2){p.setPen(QColor("#555762"));p.drawEllipse(area.center(),area.width()*.25,area.height()*.25);p.drawLine(QPointF(area.center().x(),area.top()),QPointF(area.center().x(),area.bottom()));p.drawLine(QPointF(area.left(),area.center().y()),QPointF(area.right(),area.center().y()));}
+  if(type==2){const QString labels="RYGCBM";const std::array<QVector3D,6> colors={QVector3D(1,0,0),QVector3D(1,1,0),QVector3D(0,1,0),QVector3D(0,1,1),QVector3D(0,0,1),QVector3D(1,0,1)};for(int c=0;c<6;c++){auto rgb=colors[c];double y=.2126*rgb.x()+.7152*rgb.y()+.0722*rgb.z();double cb=(rgb.z()-y)/1.8556,cr=(rgb.x()-y)/1.5748;QPointF target(area.left()+(cb+.5)*area.width(),area.bottom()-(cr+.5)*area.height());p.setPen(QColor::fromRgbF(rgb.x(),rgb.y(),rgb.z()));p.drawRect(QRectF(target.x()-3,target.y()-3,6,6));p.drawText(QPointF(std::clamp(target.x()+5,area.left()+2,area.right()-12),std::clamp(target.y()-2,area.top()+12,area.bottom()-3)),labels.mid(c,1));}}
+  if(type==4){
+   auto mapXY=[&](QPointF xy){return QPointF(area.left()+xy.x()/.8*area.width(),area.bottom()-xy.y()/.9*area.height());};
+   p.setFont(QFont("Arial",8));
+   for(int i=0;i<=4;i++){double x=area.left()+area.width()*i/4.;p.setPen(QColor(100,100,110,100));p.drawLine(QPointF(x,area.top()),QPointF(x,area.bottom()));p.setPen(QColor("#9799a2"));p.drawText(QRectF(x-18,area.bottom()+1,36,14),Qt::AlignCenter,QString::number(i*.2,'f',1));}
+   for(int i=0;i<=3;i++){double y=area.bottom()-area.height()*i/3.;p.setPen(QColor(100,100,110,100));p.drawLine(QPointF(area.left(),y),QPointF(area.right(),y));p.setPen(QColor("#9799a2"));p.drawText(QRectF(area.left()-33,y-7,28,14),Qt::AlignRight|Qt::AlignVCenter,QString::number(i*.3,'f',1));}
+   QPolygonF spectral;for(auto xy:ScopeReference::cie1931Locus)spectral<<mapXY(xy);p.setPen(QColor("#b7c1c7"));p.drawPolyline(spectral);p.setPen(QColor("#92789d"));p.drawLine(spectral.last(),spectral.first());
+   p.setPen(QColor("#7b8090"));QPolygonF triangle;for(auto xy:{QPointF(.64,.33),QPointF(.30,.60),QPointF(.15,.06)})triangle<<mapXY(xy);p.drawPolygon(triangle);
+   const QPointF white=mapXY(QPointF(.3127,.3290));p.drawLine(white+QPointF(-3,0),white+QPointF(3,0));p.drawLine(white+QPointF(0,-3),white+QPointF(0,3));p.drawText(white+QPointF(5,-3),"D65");p.drawText(QRectF(area.right()-35,area.bottom()+14,35,12),Qt::AlignRight,"x");p.drawText(QRectF(area.left()-32,area.top()-14,28,12),Qt::AlignRight,"y");p.setFont(QFont("Arial",9));
+  }
+ }
+ p.setPen(QColor("#92959e"));p.setFont(QFont("Arial",8));p.drawText(QRectF(6,height()-15,width()-12,14),Qt::AlignRight,QString("%1×%2 · %3 ms · <0 %4  >1 %5  invalid %6").arg(sourceSize.width()).arg(sourceSize.height()).arg(latencyMs,0,'f',1).arg(negative).arg(overrange).arg(nonfinite));
+}
+
+void ScopesWidget::mousePressEvent(QMouseEvent *event){
+ if(event->button()!=Qt::LeftButton||event->position().x()<0||event->position().y()<0){QWidget::mousePressEvent(event);return;}
+ const int cols=layoutCount==1?1:2,rows=layoutCount==4?2:1;
+ const double cw=width()/double(cols),ch=height()/double(rows);
+ const int col=int(event->position().x()/std::max(1.,cw)),row=int(event->position().y()/std::max(1.,ch)),cell=row*cols+col;
+ if(col<0||col>=cols||row<0||row>=rows||cell>=layoutCount||event->position().y()-row*ch>=24){QWidget::mousePressEvent(event);return;}
+ auto menu=new QMenu(this);menu->setObjectName("scopeTypeMenu");menu->setAttribute(Qt::WA_DeleteOnClose);menu->setToolTipsVisible(true);
+ const QStringList names={"Waveform","RGB Parade","Vectorscope","Histogram","CIE Chromaticity"};
+ auto group=new QActionGroup(menu);group->setExclusive(true);
+ for(int type=0;type<5;type++){auto action=menu->addAction(names[type]);action->setObjectName(QString("scopeType_%1").arg(type));if(type==4)action->setToolTip("CIE 1931 2° spectral-locus reference: CIE 2019, DOI 10.25039/CIE.DS.mifmy4x4. Coordinates sampled at 5 nm; CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/. Viewer conversion assumes linear Rec.709 RGB; source colorimetry is not calibrated.");action->setCheckable(true);group->addAction(action);action->setChecked(cellModes[cell]==type);connect(action,&QAction::triggered,this,[this,cell,type]{setCellMode(cell,type);if(cell==0)emit modeChanged(type);});}
+ menu->popup(mapToGlobal(QPoint(int(col*cw+8),int(row*ch+24))));event->accept();
 }
 
 ClipTimeline::ClipTimeline(QWidget *p):QWidget(p){setMinimumHeight(57);setMaximumHeight(66);setMouseTracking(true);}
@@ -178,15 +319,20 @@ void TrackerGraph::paintEvent(QPaintEvent *){
     QPainter p(this);p.setRenderHint(QPainter::Antialiasing);p.fillRect(rect(),QColor("#202127"));QRectF area(14,29,width()-28,height()-47);ruler(p,QRectF(14,0,width()-28,27),duration,fps);
     p.setPen(QColor("#292a30"));for(int i=0;i<5;i++){float y=area.top()+area.height()*i/4;p.drawLine(QPointF(area.left(),y),QPointF(area.right(),y));}
     if(!document||document->selected<0||document->selected>=int(document->nodes.size()))return;
-    auto &node=document->nodes[document->selected];auto &keys=node.windowKeys;
+    auto &node=document->nodes[document->selected];auto &keys=node.activeWindowKeys();
     QColor colors[]={QColor("#3fcf6a"),QColor("#4f8dff"),QColor("#e052c9")};
     auto xAt=[&](float t){return area.left()+area.width()*std::clamp(t/std::max(.001f,duration),0.f,1.f);};
+    if(tracking){
+        float lo=xAt(progressMin),hi=xAt(progressMax);
+        p.fillRect(QRectF(lo,area.top(),std::max(1.f,hi-lo),area.height()),QColor(68,112,90,35));
+        
+    }
     if(!keys.empty()){
         int samples=std::max(2,int(area.width()/2));std::vector<QVector3D> offsets(samples+1);auto origin=keys.front().center;float extent=.05f;
-        for(int i=0;i<=samples;i++){offsets[i]=node.windowAt(duration*i/samples).center-origin;for(int c=0;c<3;c++)if(visible[c])extent=std::max(extent,std::abs(offsets[i][c]));}
-        for(int c=0;c<3;c++){if(!visible[c])continue;QPainterPath path;for(int i=0;i<=samples;i++){QPointF pt(area.left()+area.width()*i/samples,area.center().y()-offsets[i][c]/extent*area.height()*.4f);if(i)path.lineTo(pt);else path.moveTo(pt);}p.setPen(QPen(colors[c],1.2));p.setBrush(Qt::NoBrush);p.drawPath(path);}
+        for(int i=0;i<=samples;i++){float sampleTime=duration*i/samples;offsets[i]=node.windowAt(sampleTime).center-origin;for(int c=0;c<3;c++)if(visible[c]&&(!tracking||(sampleTime>=progressMin&&sampleTime<=progressMax)))extent=std::max(extent,std::abs(offsets[i][c]));}
+        for(int c=0;c<3;c++){if(!visible[c])continue;QPainterPath path;bool drawing=false;for(int i=0;i<=samples;i++){float t=duration*i/samples;if(tracking&&(t<progressMin||t>progressMax))continue;QPointF pt(area.left()+area.width()*i/samples,area.center().y()-offsets[i][c]/extent*area.height()*.4f);if(drawing)path.lineTo(pt);else path.moveTo(pt);drawing=true;}p.setPen(QPen(colors[c],1.2));p.setBrush(Qt::NoBrush);p.drawPath(path);}
         float tolerance=.5f/std::max(1.f,fps);
-        for(auto &k:keys){float x=xAt(k.time),y=area.top()+8;bool current=std::abs(k.time-document->time)<=tolerance;p.setPen(QColor("#17181c"));p.setBrush(current?QColor("#f0a43a"):QColor("#c9c9ce"));p.drawPolygon(QPolygonF{QPointF(x,y-4),QPointF(x+4,y),QPointF(x,y+4),QPointF(x-4,y)});}
+        for(auto &k:keys){if(tracking&&(k.time<progressMin||k.time>progressMax))continue;float x=xAt(k.time),y=area.top()+8;bool current=std::abs(k.time-document->time)<=tolerance;p.setPen(QColor("#17181c"));p.setBrush(current?QColor("#f0a43a"):QColor("#c9c9ce"));p.drawPolygon(QPolygonF{QPointF(x,y-4),QPointF(x+4,y),QPointF(x,y+4),QPointF(x-4,y)});}
     }else {p.setPen(QColor("#717279"));p.setFont(QFont("Arial",9));p.drawText(area,Qt::AlignCenter,"No tracking data");}
     auto w=node.windowAt(document->time);p.setFont(QFont("Arial",9));for(int c=0;c<3;c++){p.setPen(visible[c]?colors[c]:QColor("#4a4b50"));p.drawText(QRectF(area.right()-190+c*62,area.bottom()-14,58,17),Qt::AlignRight,QString::number(w.center[c],'f',2));}
     playhead(p,area.left()+area.width()*std::clamp(document->time/std::max(.001f,duration),0.f,1.f),0,area.bottom());

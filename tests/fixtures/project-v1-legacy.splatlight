@@ -1,0 +1,131 @@
+{
+    "asset": "../../web_renderer/data/cook_spinach_web_sh0_2m_opt.ply",
+    "camera": {
+        "eye": [
+            3.7263998985290527,
+            -0.16279999911785126,
+            -0.1193000003695488
+        ],
+        "fov": 50,
+        "target": [
+            -1.7525999546051025,
+            0.08489999920129776,
+            -0.0908999964594841
+        ],
+        "up": [
+            0,
+            0,
+            1
+        ]
+    },
+    "colorModel": "training-rgb-sh0",
+    "document": {
+        "bypass": false,
+        "guides": true,
+        "mask": false,
+        "nodes": [
+            {
+                "contrast": 1,
+                "enabled": true,
+                "exposure": 0.699999988079071,
+                "gain": [
+                    0.11999999731779099,
+                    0,
+                    0
+                ],
+                "gamma": [
+                    0,
+                    0,
+                    0
+                ],
+                "lift": [
+                    0,
+                    0,
+                    0
+                ],
+                "mix": 1,
+                "name": "Primary",
+                "offset": [
+                    0,
+                    0,
+                    0
+                ],
+                "pivot": 0.18000000715255737,
+                "saturation": 1,
+                "window": {
+                    "center": [
+                        0,
+                        0,
+                        0
+                    ],
+                    "enabled": false,
+                    "feather": 0.25,
+                    "inverted": false,
+                    "radius": [
+                        1,
+                        1,
+                        1
+                    ],
+                    "rotation": [
+                        0,
+                        0,
+                        0
+                    ]
+                }
+            },
+            {
+                "contrast": 1,
+                "enabled": true,
+                "exposure": 0.800000011920929,
+                "gain": [
+                    0,
+                    0,
+                    0
+                ],
+                "gamma": [
+                    0,
+                    0,
+                    0
+                ],
+                "lift": [
+                    0,
+                    0,
+                    0
+                ],
+                "mix": 1,
+                "name": "Subject / Window",
+                "offset": [
+                    0,
+                    0,
+                    0
+                ],
+                "pivot": 0.18000000715255737,
+                "saturation": 1,
+                "window": {
+                    "center": [
+                        -1.7525999546051025,
+                        0.08489999920129776,
+                        -0.0908999964594841
+                    ],
+                    "enabled": true,
+                    "feather": 0.25,
+                    "inverted": false,
+                    "radius": [
+                        1.100000023841858,
+                        1.100000023841858,
+                        1.100000023841858
+                    ],
+                    "rotation": [
+                        0,
+                        0,
+                        0
+                    ]
+                }
+            }
+        ],
+        "selected": 1,
+        "time": 3
+    },
+    "format": "splatlight",
+    "version": 1
+}

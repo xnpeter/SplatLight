@@ -1,0 +1,50 @@
+#version 440
+layout(local_size_x=16,local_size_y=16) in;
+layout(std430,binding=0) readonly buffer Bins { uint bins[]; };
+layout(std430,binding=1) writeonly buffer Pixels { uint pixels[]; };
+layout(binding=2) uniform Params { uvec4 dimensions; };
+const uint HIST=3145728u,VECTOR=3148800u,CIE=3410944u;
+uint intensity(uint n){return uint(clamp(38.*log(1.+float(n)),0.,255.));}
+uint pack(uvec3 c){return c.r|(c.g<<8u)|(c.b<<16u)|0xff000000u;}
+// Exact half-open integer partition when reducing resolution. Enlarging a
+// plot repeats the complete source bin; no source statistics are discarded.
+uvec2 footprint(uint pixel,uint binsCount,uint outputCount){
+ uint first=pixel*binsCount/outputCount;
+ uint last=max(first+1u,(pixel+1u)*binsCount/outputCount);
+ return uvec2(first,min(last,binsCount));
+}
+uint waveCount(uint channel,uvec2 xr,uvec2 yr){
+ uint n=0u;
+ for(uint y=yr.x;y<yr.y;y++)for(uint x=xr.x;x<xr.y;x++)n+=bins[channel*1048576u+y*1024u+x];
+ return n;
+}
+uint densityCount(uint offset,uvec2 xr,uvec2 yr){
+ uint n=0u;
+ for(uint y=yr.x;y<yr.y;y++)for(uint x=xr.x;x<xr.y;x++)n+=bins[offset+y*512u+x];
+ return n;
+}
+void main(){
+ uvec2 p=gl_GlobalInvocationID.xy,size=dimensions.zw;
+ if(any(greaterThanEqual(p,size)))return;
+ uint total=size.x*size.y,i=p.y*size.x+p.x;
+ if(i<3072u)pixels[5u*total+3u+i]=bins[HIST+i];
+ uvec3 wave=uvec3(0),parade=uvec3(0),hist=uvec3(0);
+ uint activeColumns=min(dimensions.x,1024u);
+ uvec2 wx=footprint(p.x,activeColumns,size.x),wy=footprint(size.y-1u-p.y,1024u,size.y);
+ uvec2 hx=footprint(p.x,1024u,size.x);
+ uint panel=p.x<size.x/3u?0u:p.x<2u*size.x/3u?1u:2u;
+ uint panelFirst=panel*size.x/3u,panelLast=(panel+1u)*size.x/3u;
+ uvec2 px=footprint(p.x-panelFirst,activeColumns,panelLast-panelFirst);
+ for(uint c=0u;c<3u;c++){
+  wave[c]=intensity(waveCount(c,wx,wy));
+  if(c==panel)parade[c]=intensity(waveCount(c,px,wy));
+  uint count=0u;for(uint x=hx.x;x<hx.y;x++)count+=bins[HIST+c*1024u+x];
+  float height=clamp(log(1.+float(count))*.086,0.,1.);
+  if(float(size.y-1u-p.y)/float(size.y)<=height&&count>0u)hist[c]=180u;
+ }
+ if(i==0u){pixels[5u*total]=bins[3673088u];pixels[5u*total+1u]=bins[3673089u];pixels[5u*total+2u]=bins[3673090u];}
+ pixels[i]=pack(wave);pixels[total+i]=pack(parade);
+ uvec2 dx=footprint(p.x,512u,size.x),dy=footprint(size.y-1u-p.y,512u,size.y);
+ uint v=intensity(densityCount(VECTOR,dx,dy));pixels[2u*total+i]=pack(uvec3(v));pixels[3u*total+i]=pack(hist);
+ uint xy=intensity(densityCount(CIE,dx,dy));pixels[4u*total+i]=pack(uvec3(xy/2u,xy,xy/2u));
+}
