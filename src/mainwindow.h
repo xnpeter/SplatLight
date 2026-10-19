@@ -10,6 +10,7 @@
 #include <optional>
 class ParameterControl;class Viewport;class ColorWheel;class NodeGraph;class QLabel;class QDoubleSpinBox;class QCheckBox;
 class QPushButton;class QAbstractButton;class QCloseEvent;class QStackedWidget;
+class QProcess;
 class QAction;class QComboBox;class QLineEdit;class QListWidget;
 class ScopesWidget;class ClipTimeline;class TrackerGraph;class ViewerScrubber;
 
@@ -19,10 +20,23 @@ public:
     MainWindow();
     void openAsset(QString path);
     void runSmokeTest(QString directory);
+    void runSelectionSmokeTest(QString directory);
 protected:
     void closeEvent(QCloseEvent *) override;
 private:
     void buildUi();
+    void buildSelectionUi();
+    void refreshSelection();
+    void loadFeatures(QString path,bool authored=true);
+    void pickSelection(quint32 gaussian,int mode);
+    void analyzeSelection();
+    QString analysisPath;
+    QProcess *analysisProcess=nullptr;
+    QPushButton *analyzeButton=nullptr,*cancelAnalysisButton=nullptr;
+    QLabel *selectionLabel=nullptr;
+    QComboBox *selectionTool=nullptr,*alphaOperation=nullptr,*alphaInputList=nullptr;
+    QDoubleSpinBox *selectionThreshold=nullptr,*selectionSoftness=nullptr,*selectionScale=nullptr;
+    QCheckBox *alphaInvert=nullptr,*maskOnly=nullptr;
     void refresh();
     void refreshWindow();
     void refreshEffects();

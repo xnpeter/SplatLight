@@ -51,13 +51,13 @@ int main(int argc,char **argv) {
         check(restored.assetPath==project.assetPath,"unicode asset roundtrip");
         const auto encoded=QJsonDocument::fromJson(sl::ProjectCodec::encode(project,path)).object();
         check(encoded["asset"].toString()=="素材 asset.ply","save relative asset");
-        check(encoded["version"].toInt()==3&&encoded["colorModel"]=="training-rgb-sh","migrate file version without changing source color interpretation");
+        check(encoded["version"].toInt()==4&&encoded["colorModel"]=="training-rgb-sh","migrate file version without changing source color interpretation");
         // Future/invalid semantics must fail rather than be reinterpreted as a legacy grade.
         for(const auto value:{QJsonValue("linear-rec709"),QJsonValue(""),QJsonValue(QJsonValue::Null)}) {
             auto invalid=root;invalid["colorModel"]=value;
             rejected([&]{sl::ProjectCodec::decode(QJsonDocument(invalid).toJson(),path);},"unknown color model rejected");
         }
-        for(const auto value:{QJsonValue(4),QJsonValue(1.5),QJsonValue("1")}) {
+        for(const auto value:{QJsonValue(5),QJsonValue(1.5),QJsonValue("1")}) {
             auto invalid=root;invalid["version"]=value;
             rejected([&]{sl::ProjectCodec::decode(QJsonDocument(invalid).toJson(),path);},"invalid version rejected");
         }

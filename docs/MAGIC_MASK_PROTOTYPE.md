@@ -1,0 +1,156 @@
+# Magic Mask 原型：3DGS / FreeTimeGS
+
+2026-10-20；分支 `codex/magic-mask-prototype`。开始前的工作保存于 `2e71387`。
+
+## 当前结论
+
+已经打通 **离线特征分析 → 统一点选／加选／减选 → 节点 alpha 布尔运算 → 原有调色渲染 → 工程保存**。Mac 原生 Metal 可以直接使用分析结果，不需要在 Mac 安装 PyTorch。
+
+必须区分实现范围：
+
+- **官方 SAGA 接入**：`import_saga.py` 导入官方保存的平滑 32 维特征 PLY 与自适应 `scale_gate.pt`，逐行验证位置、尺度、旋转、不透明度一致，拒绝点数变化或重排。导入格式与尺度门控契约有测试；本轮没有运行官方完整 SAGA 训练环境或复现论文成绩。
+- **本轮静态实测**：独立编写的 SAGA 风格 gsplat 分析器，具有多视角 SAM 掩膜监督、尺度门控、空间邻域平滑、渲染特征亲和训练。采样和损失简化，明确标为 `SAGA-style gsplat prototype`，不冒充官方训练输出。
+- **本轮动态实测**：参考 Split4D 的冻结 FreeTimeGS 几何、32 维逐高斯特征、时间顺序采样、生命周期邻接正则。明确标为 `Split4D-inspired prototype`。尚未实现 DINOv2 预热、论文完整损失和完整采样策略，也没有 SAM 视频实例 ID 跟踪。
+
+这些差异保存在分析文件 provenance，界面也显示分析方法。主程序协议不依赖某个训练器，后续可替换分析后端。
+
+## 直接体验
+
+本工作区可以双击根目录的 `验证 Magic Mask.command` 打开动态示例；运行 `./验证\ Magic\ Mask.command static` 打开静态示例。原始机器可直接体验，新的仓库 checkout 需要自行生成旁车和素材。
+
+本工作区的验证结果位于忽略 Git 的 `artifacts/magic-mask/`，不把数百 MB 特征、素材或模型权重提交到仓库。
+
+- `artifacts/magic-mask/validation/cook-static.splatlight`：真实 Cook Spinach 在 t=3 秒导出的静态快照，141,905 个高斯。
+- `artifacts/magic-mask/validation/cook-dynamic.splatlight`：原有 `cook_spinach_web_sh0_2m.ply`，1,844,948 个高斯，约 9.97 秒。
+- `artifacts/magic-mask/ui-static/`、`ui-dynamic/`：原生界面截图、操作报告。
+- `artifacts/magic-mask/validation/validation-dynamic/contact-sheet.png`：t=0、3、6、9.96 的原图／选区／调色对照。
+
+```bash
+./scripts/build.sh
+./scripts/package-mac.sh
+open -a "$PWD/dist/SplatLight.app" --args "$PWD/artifacts/magic-mask/validation/cook-dynamic.splatlight"
+```
+
+进入底部 **M / Magic Mask**：
+
+1. 新素材先载入与这个 PLY 完全匹配的 `.slfeatures`。示例工程会自动载入。
+2. 选择一个节点，选择“点选”，点击物体；“加选 / 减选”或 Shift / Ctrl（Mac 也支持 ⌘）修正。
+3. 改曝光、色轮或 CST，选区直接限制该节点的调色。`Shift+H` 检查有效 alpha。
+4. 将节点右侧蓝色输出拖到另一节点左侧蓝色输入，出现蓝色虚线。在目标节点的 Magic Mask 面板选择布尔运算。
+5. 用“仅输出选区”创建纯遮罩节点；目标调色节点可引用多个选区源。保存工程包含提示、连接、运算与分析路径；支持撤销／重做。
+
+点选工具开启时左键用于选取，右键／中键仍可移动相机；切回“浏览”或其他面板恢复左键相机操作。减选修改的是特征空间选区，不是像素涂抹。当前提示对整段素材生效，提示时间用于记录来源，不是局部时间关键帧。
+
+## Alpha 定义
+
+RGB 仍按串行节点顺序处理；alpha 按独立的无环图拓扑顺序求值，可以反向引用 RGB 顺序靠后的节点。稳定 UUID 避免重排后接错源；循环、悬空引用、重复连接均拒绝。
+
+节点的局部选区 = Magic Mask × 本节点启用 Window 的并集。没有局部选区时，第一个 alpha 输入作为起始值；有局部选区时先取局部选区，再按连接顺序组合所有输入。无局部选区、无输入的节点默认 alpha=1。
+
+| 运算 | 软权重定义 |
+|---|---|
+| 交集 | `min(a,b)` |
+| 并集 | `max(a,b)` |
+| 相减 | `max(a-b,0)` |
+| 异或 | `abs(a-b)` |
+| 相乘 | `a*b` |
+
+最后进行节点反选，再乘原有节点 Key Output / mix 控制调色。节点 Enable 和“仅输出选区”控制颜色处理，**不会关闭作为其他节点输入的 alpha**。要改变下游选区，需要断开输入或编辑遮罩。右键蓝色输入可断开全部连接，也可在输入列表中逐个断开。
+
+这是一套明确的原型运算规则，并未声称逐项复刻 Resolve 的内部数学。alpha 不改变高斯透明度、几何和排序。分析缺失、查询未完成或特征不匹配时，依赖它的整条 alpha 分支关闭；反选也不会让缺失分析变成全画面调色。
+
+## 数据和后端
+
+`.slfeatures` 文件布局：
+
+1. 8 字节 ASCII `SLFEAT01`。
+2. 4 字节 little-endian 无符号 JSON 字节长度；上限 1 MiB。
+3. UTF-8 JSON：`id`, `asset_sha256`, `count`, `dimensions`, `dynamic`, `gate_count`, `method` 以及 provenance。
+4. 原始 PLY 顺序的 float32 little-endian `features[N,D]`。
+5. float32 `support[N]`（有效监督覆盖标记，非像素羽化／置信度概率）。
+6. 可选 float32 `scale_gates[G,D]`，在归一化尺度 [0,1] 等间距采样。
+
+主程序要求 SHA-256、点数、动态属性完全匹配，检查负载长度、非有限数、维数和门控范围。查询在工作线程运行，新提示取消旧任务。仅上传变化后的逐高斯选择权重；改颜色和播放时间不重跑特征查询。GPU 在原有窗口和 CST 后续流程中使用权重，保持 RGB 浮点处理。
+
+工程版本升为 **4**；旧版 1–3 可以读取。分析文件通过相对路径保存。PLY 输出目前仍只支持全局调色；带选区／alpha 图时阻止烘焙，避免默默漏掉选区。请保存工程。
+
+### 官方 SAGA 导入
+
+在官方环境完成训练后，使用其保存的平滑特征 PLY，不要自行按最近点重排。这里支持默认的自适应 `Linear(1,32) + Sigmoid` 门控；固定维数门控训练需要另外的导出器。
+
+```bash
+python tools/magic_mask/import_saga.py \
+  --ply exact_original_3dgs.ply \
+  --features /path/to/contrastive_feature_point_cloud.ply \
+  --scale-gate /path/to/scale_gate.pt \
+  --output scene.slfeatures
+```
+
+已核对官方仓库提交 `2d4c5d77c857c956d747e4775d3d72c4ec5dfe16` 的保存格式。仓库顶层为 Apache-2.0，但部分继承文件和 rasterizer 有单独许可头；本原型未复制或分发这些 CUDA 实现。生产分发应按实际采用的依赖逐项确认。
+
+### 独立离线分析
+
+在隔离的 NVIDIA/CUDA Python 环境安装匹配的 torch/torchvision，再安装 `tools/magic_mask/requirements.txt`。本轮使用 L40、torch 2.10.0+cu128、gsplat 1.5.3，SAM 2.1 Hiera Small；界面进程启动器默认使用原始 SAM ViT-B，可通过 CLI 选择 SAM2。
+
+```bash
+python tools/magic_mask/analyze.py \
+  --ply scene.ply --camera camera.json --method saga \
+  --sam-checkpoint sam_vit_b_01ec64.pth --output scene.slfeatures
+
+python tools/magic_mask/analyze.py \
+  --ply dynamic.ply --camera camera.json --method split4d \
+  --sam-kind sam2 --sam-checkpoint sam2.1_hiera_small.pt \
+  --frames 16 --views 3 --start 0 --end 10 --steps 1000 \
+  --output dynamic.slfeatures
+```
+
+`camera.json` 为 `{ "eye": [x,y,z], "target": [x,y,z], "up": [x,y,z], "fov": 50 }`。没有显式相机时读取 `.4dv.json` 的 `view`。动态片段必须提供结束时间或 `clip_seconds`，不从高斯寿命范围猜片长。默认围绕给定相机小角度采样 3 个视角，不承诺补全从未观察过的背面。
+
+分析器缓存渲染图片和 SAM 掩膜，可肉眼检查；缓存 manifest 绑定源 SHA、相机、时间、分辨率和分割器权重。支持 SH0 / 完整 SH3 的监督渲染；实际训练只优化特征和静态尺度门控，不修改 PLY。输出原子替换，失败／取消不会发布半截特征文件。
+
+Mac 的“离线分析”按钮需要实际有 CUDA 的 Python 环境；本机没有 CUDA 时，使用服务器 CLI 产生结果，再通过“载入分析”导入。当前尚未做服务器任务队列、自动上传、断点续训和模型安装 UI。
+
+## 已执行的验证
+
+### 原生端
+
+- 启用现有 `SPLATLIGHT_BUILD_SH3_EXPERIMENT=ON` 配置时 14 项 CTest 全部通过（默认关闭实验工具时为 13 项）：原有 12 项，以及 selection 核心测试、真实 Metal GPU 对照测试。
+- GPU 测试覆盖五种布尔运算、软权重、反选、Window 组合、缺失分析传播、后生高斯；与 CPU 求值烘入源颜色后的画面对照，像素通道误差不超过 1/255。
+- 原有完整 GUI smoke 在 1,844,948 高斯 Cook 素材通过：CST、示波器、Window、跟踪、保存重开、撤销等未回归。
+- 静态与动态两轮新 UI smoke 均通过；动态本次点选 24 ms、特征查询 46 ms（单场景单次测量，非性能保证）。使用实际鼠标事件验证点选与蓝色端口拖线；验证加减选、撤销／重做、拒绝循环、复制节点 ID、删除连线、重开路径。
+- Python 测试验证文件身份与坏输入拒绝、官方 SAGA 格式与门控导入、生命周期交接和外观门限、相机轴向。
+
+完整机器可读结果保存在 [MAGIC_MASK_VALIDATION.json](MAGIC_MASK_VALIDATION.json)。
+
+复测命令：
+
+```bash
+cmake -S . -B build/app -DSPLATLIGHT_BUILD_SH3_EXPERIMENT=ON
+./scripts/build.sh
+python3 tools/magic_mask/test_field.py
+# 下列两项使用分析环境的 Python（需要 scipy / torch）
+python tools/magic_mask/test_lifetime.py
+python tools/magic_mask/test_import_saga.py
+build/app/SplatLight.app/Contents/MacOS/SplatLight \
+  artifacts/magic-mask/validation/cook-static.splatlight \
+  --selection-smoke-test artifacts/magic-mask/ui-static
+```
+
+### 实际素材
+
+静态：由真实动态素材在 t=3 导出的 **141,905 点静态 PLY**，350 次更新、384×216、3 视角。动态：**1,844,948 点完整片段**，450 次更新、384×216、12 时间点×3 视角。两者同用 SAM2.1 自动掩膜；这是小分辨率功能验证，不是生产质量配置或官方 SAGA / Split4D 性能复现。
+
+动态从 t=0 的人物点选查询整段特征，在 t=9.96 时选中且存活的 3,347 个高斯中，3,312 个在初始帧不可见。选区渲染总权重约 8,497；只保留首帧可见高斯 ID 的对照约 544。这个量只说明选区跨越了高斯生命周期，**不是 IoU 或准确率**。
+
+也运行了同配置取消生命周期正则的消融：末帧总权重约 8,570，人物选区外观差异较小。该单人物片段上的重叠寿命和多时刻掩膜监督已经提供很强的联系，因此本轮不能证明邻接正则带来明显提升。还需要无重叠寿命、长遮挡和多人交叉素材验证它的价值。
+
+已观察到人物主体选择可以跨时间使用、调色能局限于主体；边缘、手和灶台接触处仍有散点／少量泄漏。SAM 生成的训练掩膜没有被当作独立真值，未声称得到人工标注 IoU。
+
+## 下一阶段
+
+1. 加入独立静态数据和人工标注的多主体动态素材，验证衣服／皮肤等部件粒度、长遮挡重现及身份切换。
+2. 对比官方 SAGA 导入结果与当前静态分析器；动态加入 DINO 预热和更可靠的轨迹／可见性门限，做明确消融。
+3. 增加补充视角／时段分析、时间局部修正、空间边缘精修。当前“过渡”是特征相似度过渡，不是像素级羽化或 matting。
+4. 处理千万点资产的特征压缩、增量查询、纹理内存上限和大规模时序训练；目前真实验证到约 184 万点。
+
+毛发、半透明物体以及跨多个物体边界的大高斯仍受表示能力限制。单一逐高斯权重不能表达一个 footprint 内任意像素级选区，不能只靠替换 SAM 版本解决。

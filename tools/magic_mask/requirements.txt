@@ -1,0 +1,9 @@
+# Install the CUDA-matched torch/torchvision wheels first; validated on L40:
+# torch 2.10.0+cu128, gsplat 1.5.3. No changes to the desktop's environment.
+numpy>=1.26,<3
+Pillow>=10
+scipy>=1.11
+gsplat==1.5.3
+# Original SAGA-style UI default: SAM ViT-B
+segment-anything==1.0
+# Optional SAM2: install Meta's official sam2 in this isolated environment.

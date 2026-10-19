@@ -1,3 +1,4 @@
+#include <QCryptographicHash>
 #include "model.h"
 #include "shbake.h"
 #include <future>
@@ -141,6 +142,7 @@ QJsonObject Node::json() const {
         {"shadows",shadows},{"highlights",highlights},{"hue",hue},{"lumMix",lumMix},
         {"window",windowJson(window)},{"extraWindows",extras},{"selectedWindow",selectedWindow}};
     if(cst)result.insert("cst",cstToJson(*cst));
+    result["id"]=id;result["alphaInputs"]=QJsonArray::fromStringList(alphaInputs);result["alphaOperation"]=int(alphaOperation);result["alphaInvert"]=alphaInvert;result["maskOnly"]=maskOnly;if(selection)result["selection"]=selection->json();
     return result;
 }
 static WindowSlot windowSlotFromJson(const QJsonObject &o) {
@@ -170,7 +172,14 @@ static WindowSlot windowSlotFromJson(const QJsonObject &o) {
     return {n.window,std::move(n.windowKeys)};
 }
 Node Node::fromJson(const QJsonObject &o) {
-    Node n;n.name=o["name"].toString("Primary");n.enabled=o["enabled"].toBool(true);
+    Node n;n.id=o["id"].toString("legacy");
+    if(o.contains("id")&&(!o["id"].isString()||n.id.isEmpty()))fail("Invalid node identity.");
+    if(o.contains("alphaInputs")&&!o["alphaInputs"].isArray())fail("Invalid alpha inputs.");
+    for(auto v:o["alphaInputs"].toArray()){if(!v.isString()||v.toString().isEmpty())fail("Invalid alpha input identity.");n.alphaInputs.append(v.toString());}
+    for(auto key:{"alphaInvert","maskOnly"})if(o.contains(key)&&!o[key].isBool())fail("Invalid alpha state.");
+    int op=o["alphaOperation"].toInt();if(op<0||op>4||(o.contains("alphaOperation")&&(!o["alphaOperation"].isDouble()||o["alphaOperation"].toDouble()!=op)))fail("Invalid alpha operation.");n.alphaOperation=AlphaOperation(op);n.alphaInvert=o["alphaInvert"].toBool();n.maskOnly=o["maskOnly"].toBool();
+    if(o.contains("selection"))n.selection=SmartSelection::fromJson(o["selection"].toObject());
+    n.name=o["name"].toString("Primary");n.enabled=o["enabled"].toBool(true);
     if(o.contains("cst")) {
         ColorSpaceTransform effect;QString error;
         if(!o["cst"].isObject() || !cstFromJson(o["cst"].toObject(),&effect,&error))
@@ -197,11 +206,11 @@ QJsonObject Document::json() const {
 Document Document::fromJson(const QJsonObject &o) {
     Document d;d.nodes.clear();auto a=o["nodes"].toArray();
     if(a.size()>MaxNodes)fail("This prototype supports at most 16 serial nodes.");
-    for(auto v:a)d.nodes.push_back(Node::fromJson(v.toObject()));
+    for(auto v:a){auto n=Node::fromJson(v.toObject());if(!v.toObject().contains("id"))n.id=QString("legacy-%1").arg(d.nodes.size());d.nodes.push_back(n);}
     if(d.nodes.empty())d.nodes.push_back(Node{});
     d.selected=std::clamp(o["selected"].toInt(),0,int(d.nodes.size())-1);
     d.bypass=o["bypass"].toBool();d.mask=o["mask"].toBool();d.guides=o["guides"].toBool(true);
-    d.time=number(o,"time",0,0,100000);return d;
+    d.time=number(o,"time",0,0,100000);alphaOrder(d);return d;
 }
 static QVector3D gradeLGG(QVector3D c,QVector3D l,QVector3D g,QVector3D gain,QVector3D off) {
     for(int k=0;k<3;k++) {
@@ -247,8 +256,12 @@ QVector3D grade(QVector3D c,const Node &n) {
     return c;
 }
 QVector3D evaluate(QVector3D c,QVector3D p,const Document &d) {
-    if(d.bypass)return c;
-    for(auto &n:d.nodes)if(n.enabled){float w=n.mix*n.windowWeight(d.time,p);if(w>0)c=c*(1-w)+grade(c,n)*w;}return c;
+    if(!hasAlphaGraph(d)){if(d.bypass)return c;for(auto &n:d.nodes)if(n.enabled){float w=n.mix*n.windowWeight(d.time,p);if(w>0)c=c*(1-w)+grade(c,n)*w;}return c;}
+    std::array<float,16> missing;missing.fill(-1);return evaluateWithSelections(c,p,d,missing);
+}
+QVector3D evaluateWithSelections(QVector3D c,QVector3D p,const Document&d,const std::array<float,16>&weights){
+    if(d.bypass)return c;auto alpha=evaluateAlpha(d,p,weights);
+    for(size_t i=0;i<d.nodes.size();i++){const auto &n=d.nodes[i];if(n.enabled&&!n.maskOnly){float w=n.mix*alpha[i];if(w>0)c=c*(1-w)+grade(c,n)*w;}}return c;
 }
 namespace {
 struct TrackPoint {QVector3D position, velocity; float time, sigma, opacity, halfLife;};
@@ -515,7 +528,8 @@ TrackResult trackWindow(const Scene &scene,const Node &node,float start,float en
 std::shared_ptr<Scene> loadPly(const QString &path) {
     QFile f(path);if(!f.open(QIODevice::ReadOnly))fail(f.errorString());
     if(f.readLine().trimmed()!="ply")fail("Not a PLY file.");
-    auto s=std::make_shared<Scene>();s->path=QFileInfo(path).absoluteFilePath();
+    QCryptographicHash hash(QCryptographicHash::Sha256);auto headerStart=f.pos();f.seek(0);hash.addData(&f);f.seek(headerStart);
+    auto s=std::make_shared<Scene>();s->path=QFileInfo(path).absoluteFilePath();s->assetHash=QString::fromLatin1(hash.result().toHex());
     qint64 count=0;bool vertex=false,ended=false,little=false;int lines=0;QJsonObject headerMetadata;
     while(!f.atEnd() && ++lines<10000) {
         auto line=f.readLine().trimmed();auto parts=line.simplified().split(' ');
@@ -587,7 +601,7 @@ std::shared_ptr<Scene> demoScene() {
     }return s;
 }
 bool canBake(const Document &d) {
-    if(d.bypass)return true;for(auto &n:d.nodes)if(n.enabled && n.mix>0 && n.hasEnabledWindow())return false;return true;
+    if(d.bypass)return true;if(hasAlphaGraph(d))return false;for(auto &n:d.nodes)if(n.enabled && n.mix>0 && n.hasEnabledWindow())return false;return true;
 }
 double ExportReport::rmse() const {return channels?std::sqrt(squaredError/channels):0;}
 QJsonObject ExportReport::json() const {

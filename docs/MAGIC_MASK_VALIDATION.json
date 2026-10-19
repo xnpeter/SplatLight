@@ -1,0 +1,256 @@
+{
+  "date": "2026-10-20",
+  "platform": "macOS / Metal",
+  "ctest": {
+    "passed": 14,
+    "failed": 0,
+    "optional_sh3_experiment": true
+  },
+  "python_contract_tests": {
+    "field": 2,
+    "lifetime_and_camera": 2,
+    "upstream_saga_import": 1
+  },
+  "ui_static": {
+    "add": true,
+    "connectionRedo": true,
+    "connectionUndo": true,
+    "cycleRejected": true,
+    "deleteDisconnects": true,
+    "deleteUndo": true,
+    "duplicateIdentity": true,
+    "dynamic": false,
+    "passed": true,
+    "physicalAlphaDrag": true,
+    "physicalClick": true,
+    "pick_ms": 4,
+    "projectRoundtrip": true,
+    "query_ms": 25,
+    "replace": true,
+    "resetPreservesSelection": true,
+    "scene_count": 141905,
+    "subtract": true,
+    "subtractUndo": true
+  },
+  "ui_dynamic": {
+    "add": true,
+    "connectionRedo": true,
+    "connectionUndo": true,
+    "cycleRejected": true,
+    "deleteDisconnects": true,
+    "deleteUndo": true,
+    "duplicateIdentity": true,
+    "dynamic": true,
+    "passed": true,
+    "physicalAlphaDrag": true,
+    "physicalClick": true,
+    "pick_ms": 21,
+    "projectRoundtrip": true,
+    "query_ms": 51,
+    "replace": true,
+    "resetPreservesSelection": true,
+    "scene_count": 1844948,
+    "subtract": true,
+    "subtractUndo": true
+  },
+  "gpu_alpha": {
+    "cases": [
+      {
+        "case": 0,
+        "lit": 2892,
+        "max_pixel_error": 0,
+        "passed": true
+      },
+      {
+        "case": 1,
+        "lit": 8048,
+        "max_pixel_error": 0,
+        "passed": true
+      },
+      {
+        "case": 2,
+        "lit": 5470,
+        "max_pixel_error": 0,
+        "passed": true
+      },
+      {
+        "case": 3,
+        "lit": 8048,
+        "max_pixel_error": 0,
+        "passed": true
+      },
+      {
+        "case": 4,
+        "lit": 2892,
+        "max_pixel_error": 0,
+        "passed": true
+      },
+      {
+        "case": 5,
+        "lit": 4770,
+        "max_pixel_error": 0,
+        "passed": true
+      },
+      {
+        "case": 6,
+        "lit": 5470,
+        "max_pixel_error": 0,
+        "passed": true
+      },
+      {
+        "case": 7,
+        "lit": 2892,
+        "max_pixel_error": 0,
+        "passed": true
+      },
+      {
+        "case": 8,
+        "lit": 2892,
+        "max_pixel_error": 0,
+        "passed": true
+      },
+      {
+        "case": 9,
+        "lit": 5468,
+        "max_pixel_error": 0,
+        "passed": true
+      }
+    ],
+    "passed": true
+  },
+  "existing_gui_regression": {
+    "animatedWindowGpuDifference": 0,
+    "backend": "Metal",
+    "boxMaskDifference": 2357,
+    "bypassDifference": 0,
+    "changedSamples": 65071,
+    "cstEffectsUiTransactions": true,
+    "cstMalformedPasteRejected": true,
+    "cylinderMaskDifference": 519,
+    "documentRoundtrip": true,
+    "featherNoTransformKey": true,
+    "gizmoUndo": true,
+    "gpuError": "",
+    "litSamples": 62628,
+    "maskChangedSamples": 65511,
+    "multiWindowRoundtrip": true,
+    "nodeGraphShortcutRestored": true,
+    "nodeOperations": true,
+    "nodeTextShortcutSuppressed": true,
+    "nodeTransactions": true,
+    "parameterOperations": true,
+    "parameterResetUndo": true,
+    "passed": true,
+    "projectReopened": true,
+    "projectSaved": true,
+    "sceneCount": 1844948,
+    "scopeGuiHz": 28.90316205533597,
+    "scopeGuiLatencyP95Ms": 16.550042,
+    "scopeGuiSubmissionFps": 62.25296442687747,
+    "scopeSourceHeight": 576,
+    "scopeSourceWidth": 1024,
+    "scopesFrames": 618,
+    "shapeRoundtrip": true,
+    "shapeSwitchUndo": true,
+    "streamingAuthorUnchanged": true,
+    "streamingPlayhead": true,
+    "streamingUpdates": 197,
+    "timeChangedSamples": 40841,
+    "trackingCancelSafe": true,
+    "trackingCommitted": true,
+    "trackingSceneReplacementSafe": true,
+    "trackingSingleUndo": true,
+    "undoRedo": true,
+    "windowDeleteUndo": true
+  },
+  "dynamic_coverage": {
+    "feature_id": "13743924-108d-4462-a666-d04f4c4ecedc",
+    "seed_index": 25603,
+    "seed_pixel": [
+      205,
+      155
+    ],
+    "threshold": 0.7,
+    "frames": [
+      {
+        "time": 0,
+        "selected_alive": 4568,
+        "selected_newborn": 0,
+        "matte_mass": 8892.998046875,
+        "first_frame_ids_mass": 8887.32421875
+      },
+      {
+        "time": 3,
+        "selected_alive": 6555,
+        "selected_newborn": 5587,
+        "matte_mass": 8152.625,
+        "first_frame_ids_mass": 2245.90625
+      },
+      {
+        "time": 6,
+        "selected_alive": 6574,
+        "selected_newborn": 6450,
+        "matte_mass": 7832.876953125,
+        "first_frame_ids_mass": 1042.9298095703125
+      },
+      {
+        "time": 9.96,
+        "selected_alive": 3347,
+        "selected_newborn": 3312,
+        "matte_mass": 8496.9814453125,
+        "first_frame_ids_mass": 543.7396240234375
+      }
+    ],
+    "method": "Split4D-inspired prototype",
+    "caveat": "Diagnostic coverage and images, not independently annotated accuracy. Training masks are not ground truth."
+  },
+  "no_lifetime_regularizer": {
+    "feature_id": "30d3c504-0f25-484e-a853-d61df822e318",
+    "seed_index": 25603,
+    "seed_pixel": [
+      205,
+      155
+    ],
+    "threshold": 0.7,
+    "frames": [
+      {
+        "time": 0,
+        "selected_alive": 4302,
+        "selected_newborn": 0,
+        "matte_mass": 8928.3359375,
+        "first_frame_ids_mass": 8922.7333984375
+      },
+      {
+        "time": 3,
+        "selected_alive": 5999,
+        "selected_newborn": 4975,
+        "matte_mass": 8072.357421875,
+        "first_frame_ids_mass": 2314.8251953125
+      },
+      {
+        "time": 6,
+        "selected_alive": 6056,
+        "selected_newborn": 5923,
+        "matte_mass": 7797.69091796875,
+        "first_frame_ids_mass": 1042.823974609375
+      },
+      {
+        "time": 9.96,
+        "selected_alive": 3314,
+        "selected_newborn": 3275,
+        "matte_mass": 8570.337890625,
+        "first_frame_ids_mass": 542.88818359375
+      }
+    ],
+    "method": "Split4D-inspired prototype",
+    "caveat": "Diagnostic coverage and images, not independently annotated accuracy. Training masks are not ground truth."
+  },
+  "caveats": [
+    "Static scene is a t=3 snapshot of the real Cook Spinach scene, not a separate independent dataset.",
+    "Static trainer is SAGA-style; official SAGA import contract is tested but official training was not run.",
+    "Dynamic trainer is Split4D-inspired, without DINOv2 warmup or paper-loss parity.",
+    "Coverage is diagnostic, not independently annotated segmentation accuracy.",
+    "Query/pick timings are single-run measurements, not benchmarks."
+  ],
+  "packaged_app_signature_verified": true
+}

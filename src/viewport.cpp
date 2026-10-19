@@ -1,3 +1,7 @@
+#include <QFutureWatcher>
+#include <QtConcurrent>
+#include <QJsonDocument>
+#include <QJsonArray>
 #include "viewport.h"
 #include "gpusort.h"
 #include "preview.h"
@@ -27,7 +31,7 @@ public:
         p.setPen(QColor("#95a7b6"));p.setFont(QFont("Arial",10));
 
         if(d.bypass){p.setPen(QColor("#ffca78"));p.drawText(QRect(18,12,width()-36,22),Qt::AlignRight,"BYPASS · 原始颜色");}
-        if(d.mask){p.setPen(QColor("#7ae1ba"));p.drawText(QRect(18,40,width()-36,22),Qt::AlignRight,"WINDOW MASK");}
+        if(d.mask){p.setPen(QColor("#7ae1ba"));p.drawText(QRect(18,40,width()-36,22),Qt::AlignRight,"MASK / ALPHA");}
         if(!d.guides || d.selected<0 || d.selected>=int(d.nodes.size()))return;
         const auto &node=d.nodes[d.selected];
         p.setBrush(Qt::NoBrush);p.setPen(QPen(QColor(180,195,215,85),1,Qt::DashLine));
@@ -91,8 +95,8 @@ Viewport::Viewport(QWidget *parent):QRhiWidget(parent) {
     overlay=new GuideOverlay(this);
     connect(this,&QRhiWidget::renderFailed,this,[this]{emit error("GPU 视口初始化失败。请检查显卡驱动与 Qt 后端。");});
 }
-Viewport::~Viewport(){releaseResources();}
-void Viewport::releaseResources(){scopesRequested|=scopeReadback && scopeReadback->pending();scopeReadback.reset();previewRequested|=preview && preview->pending();preview.reset();gpuSort.reset();gpuAvailable=false;pipeline.reset();bindings.reset();sampler.reset();texture.reset();shTexture.reset();indexBuffer.reset();uniformBuffer.reset();colorTransformBuffer.reset();shViewBuffer.reset();owner=nullptr;sourceDirty=true;}
+Viewport::~Viewport(){if(selectionCancel)selectionCancel->store(true);releaseResources();}
+void Viewport::releaseResources(){scopesRequested|=scopeReadback && scopeReadback->pending();scopeReadback.reset();previewRequested|=preview && preview->pending();preview.reset();gpuSort.reset();gpuAvailable=false;pipeline.reset();bindings.reset();sampler.reset();texture.reset();shTexture.reset();selectionTexture.reset();alphaBuffer.reset();selectionDirty=true;indexBuffer.reset();uniformBuffer.reset();colorTransformBuffer.reset();shViewBuffer.reset();owner=nullptr;sourceDirty=true;}
 void Viewport::setSortBackend(QString backend){sortBackend=backend;invalidate(true);}
 void Viewport::requestPreview(){if(!previewDisabled && (!preview || !preview->pending())){previewRequested=true;update();}}
 void Viewport::requestScopes(QSize size){
@@ -103,6 +107,7 @@ void Viewport::requestScopes(QSize size){
 }
 void Viewport::setScene(std::shared_ptr<sl::Scene> s) {
     ++sceneGeneration;
+    if(selectionCancel)selectionCancel->store(true);selectionKey.clear();requestedSelectionKey.clear();selectionData={0};selectionSlots.fill(-2);selectionDirty=true;
     scene=std::move(s);camera=scene->camera;sourceDirty=true;sortDirty=true;failed=false;
     halfWidths.resize(scene->splats.size());
     for(size_t i=0;i<scene->splats.size();i++) {auto &a=scene->splats[i];halfWidths[i]=a.scaleOpacity[3]>.01f?a.motionSigma[3]*std::sqrt(2*std::log(a.scaleOpacity[3]/.01f)):0;}
@@ -162,13 +167,8 @@ void Viewport::uploadScene(QRhiCommandBuffer *cb) {
     if(!uniformBuffer){uniformBuffer.reset(rhi()->newBuffer(QRhiBuffer::Dynamic,QRhiBuffer::UniformBuffer,sizeof(sl::RenderParameters)));if(!uniformBuffer->create())throw std::runtime_error("Cannot allocate grade buffer.");}
     if(!colorTransformBuffer){colorTransformBuffer.reset(rhi()->newBuffer(QRhiBuffer::Dynamic,QRhiBuffer::UniformBuffer,sizeof(sl::ColorTransforms)));if(!colorTransformBuffer->create())throw std::runtime_error("Cannot allocate CST buffer.");}
     if(!sampler){sampler.reset(rhi()->newSampler(QRhiSampler::Nearest,QRhiSampler::Nearest,QRhiSampler::None,QRhiSampler::ClampToEdge,QRhiSampler::ClampToEdge));sampler->create();}
-    bindings.reset(rhi()->newShaderResourceBindings());bindings->setBindings({
-        QRhiShaderResourceBinding::uniformBuffer(0,QRhiShaderResourceBinding::VertexStage,uniformBuffer.get()),
-        QRhiShaderResourceBinding::sampledTexture(1,QRhiShaderResourceBinding::VertexStage,texture.get(),sampler.get()),
-        QRhiShaderResourceBinding::uniformBuffer(2,QRhiShaderResourceBinding::VertexStage,colorTransformBuffer.get()),
-        QRhiShaderResourceBinding::sampledTexture(3,QRhiShaderResourceBinding::VertexStage,shTexture.get(),sampler.get()),
-        QRhiShaderResourceBinding::uniformBuffer(4,QRhiShaderResourceBinding::VertexStage,shViewBuffer.get())});
-    if(!bindings->create())throw std::runtime_error("Cannot bind GPU scene resources.");
+    if(!alphaBuffer){alphaBuffer.reset(rhi()->newBuffer(QRhiBuffer::Dynamic,QRhiBuffer::UniformBuffer,1616));if(!alphaBuffer->create())throw std::runtime_error("Cannot allocate alpha graph buffer.");}
+    selectionDirty=true;uploadSelections(cb);
     gpuSort=std::make_unique<sl::GpuSort>();QString computeError;
     gpuAvailable=gpuSort->create(rhi(),texture.get(),unsigned(scene->splats.size()),&computeError);
     setProperty("gpuSortAvailable",gpuAvailable);setProperty("gpuSortError",computeError);
@@ -176,6 +176,56 @@ void Viewport::uploadScene(QRhiCommandBuffer *cb) {
     preview=std::make_unique<PreviewReadback>(rhi());previewDisabled=false;
     scopeReadback=std::make_unique<ScopeReadback>(rhi());scopesDisabled=false;
     sourceDirty=false;sortDirty=true;
+}
+void Viewport::bindScene(){
+    bindings.reset(rhi()->newShaderResourceBindings());bindings->setBindings({
+        QRhiShaderResourceBinding::uniformBuffer(0,QRhiShaderResourceBinding::VertexStage,uniformBuffer.get()),
+        QRhiShaderResourceBinding::sampledTexture(1,QRhiShaderResourceBinding::VertexStage,texture.get(),sampler.get()),
+        QRhiShaderResourceBinding::uniformBuffer(2,QRhiShaderResourceBinding::VertexStage,colorTransformBuffer.get()),
+        QRhiShaderResourceBinding::sampledTexture(3,QRhiShaderResourceBinding::VertexStage,shTexture.get(),sampler.get()),
+        QRhiShaderResourceBinding::uniformBuffer(4,QRhiShaderResourceBinding::VertexStage,shViewBuffer.get()),
+        QRhiShaderResourceBinding::uniformBuffer(5,QRhiShaderResourceBinding::VertexStage,alphaBuffer.get()),
+        QRhiShaderResourceBinding::sampledTexture(6,QRhiShaderResourceBinding::VertexStage,selectionTexture.get(),sampler.get())});
+    if(!bindings->create())throw std::runtime_error("Cannot bind GPU scene resources.");
+}
+void Viewport::updateSelections(){
+    QJsonArray keys;for(auto &n:document->nodes)keys.append(n.selection?QJsonValue(n.selection->json()):QJsonValue());
+    QJsonObject keyObject{{"nodes",keys},{"features",scene->features?scene->features->id:QString()}};
+    auto key=QJsonDocument(keyObject).toJson(QJsonDocument::Compact);
+    if(key==requestedSelectionKey)return;
+    requestedSelectionKey=key;if(selectionCancel)selectionCancel->store(true);
+    auto cancel=selectionCancel=std::make_shared<std::atomic<bool>>(false);
+    auto field=scene->features;auto nodes=document->nodes;size_t count=scene->splats.size();
+    struct Result{std::vector<float> data;std::array<int,16> mapping;QString error;};
+    QElapsedTimer queryTimer;queryTimer.start();auto watcher=new QFutureWatcher<Result>(this);
+    connect(watcher,&QFutureWatcher<Result>::finished,this,[this,watcher,key,cancel,queryTimer]{
+        auto result=watcher->result();watcher->deleteLater();if(cancel->load()||key!=requestedSelectionKey)return;
+        setProperty("selectionQueryMs",queryTimer.elapsed());selectionKey=key;selectionData=std::move(result.data);selectionSlots=result.mapping;selectionDirty=true;
+        emit selectionStatus(result.error.isEmpty()?"选区已更新":result.error);invalidate();
+    });
+    watcher->setFuture(QtConcurrent::run([field,nodes,count,cancel]{
+        Result r;r.mapping.fill(-2);int slot=0;
+        try{for(int i=0;i<int(nodes.size());i++)if(nodes[i].selection){
+            if(!field||field->id!=nodes[i].selection->featureId){r.error="选区分析缺失或不匹配：已关闭该选区的调色";continue;}
+            auto w=field->query(*nodes[i].selection,[cancel]{return cancel->load();});if(cancel->load())return r;
+            if(w.size()!=count)throw std::runtime_error("Incomplete selection weights.");
+            r.mapping[i]=slot++;r.data.insert(r.data.end(),w.begin(),w.end());
+        }}catch(const std::exception&e){r.error=QString::fromUtf8(e.what());r.mapping.fill(-2);r.data.clear();}
+        if(r.data.empty())r.data={0};return r;
+    }));
+}
+void Viewport::uploadSelections(QRhiCommandBuffer *cb){
+    if(!selectionDirty&&selectionTexture)return;
+    pipeline.reset();bindings.reset();selectionTexture.reset();
+    int limit=rhi()->resourceLimit(QRhi::TextureSizeMax),width=std::min(16384,limit);
+    size_t bytes=selectionData.size()*4;int height=int((bytes+size_t(width)*16-1)/(size_t(width)*16));
+    if(height>limit)throw std::runtime_error("Selection exceeds GPU texture limit.");
+    selectionTexture.reset(rhi()->newTexture(QRhiTexture::RGBA32F,QSize(width,std::max(1,height))));
+    if(!selectionTexture->create())throw std::runtime_error("Cannot allocate selection texture.");
+    for(int row=0;row<std::max(1,height);row+=128){int rows=std::min(128,std::max(1,height)-row);QByteArray payload(qsizetype(width)*rows*16,0);size_t offset=size_t(row)*width*16;
+        if(offset<bytes)std::memcpy(payload.data(),reinterpret_cast<const char*>(selectionData.data())+offset,std::min(size_t(payload.size()),bytes-offset));
+        QRhiTextureSubresourceUploadDescription part(payload);part.setDestinationTopLeft({0,row});part.setSourceSize({width,rows});auto updates=rhi()->nextResourceUpdateBatch();updates->uploadTexture(selectionTexture.get(),QRhiTextureUploadDescription({QRhiTextureUploadEntry(0,0,part)}));cb->resourceUpdate(updates);
+    }selectionDirty=false;bindScene();
 }
 void Viewport::sortVisible(std::span<const uint32_t> candidates) {
     keys.clear();auto view=camera.view();const float *v=view.constData();float t=document->time;
@@ -207,7 +257,8 @@ void Viewport::render(QRhiCommandBuffer *cb) {
         const auto size=renderTarget()->pixelSize();
         const auto u=sl::packRenderParameters(*document,camera.view(),projection(),rhi()->clipSpaceCorrMatrix(),size,maxSigma);
         const auto transforms=sl::packColorTransforms(*document);
-        if(sourceDirty)uploadScene(cb);
+        updateSelections();
+        if(sourceDirty)uploadScene(cb);else uploadSelections(cb);
         if(!pipeline) {
             pipeline.reset(rhi()->newGraphicsPipeline());
             pipeline->setShaderStages({{QRhiShaderStage::Vertex,shader(":/shaders/splat.vert.qsb")},{QRhiShaderStage::Fragment,shader(":/shaders/splat.frag.qsb")}});
@@ -237,6 +288,18 @@ void Viewport::render(QRhiCommandBuffer *cb) {
         }
         QElapsedTimer uploadTimer;uploadTimer.start();
         auto updates=rhi()->nextResourceUpdateBatch();
+        struct AlphaNode{float state[4],info[4],inputs[16];};
+        struct AlphaGraph{AlphaNode nodes[16];float order[16],info[4];} graph{};
+        static_assert(sizeof(graph)==1616);
+        auto order=sl::alphaOrder(*document);for(size_t k=0;k<order.size();k++)graph.order[k]=float(order[k]);
+        graph.info[0]=float(scene->splats.size());
+        for(size_t i=0;i<document->nodes.size();i++){auto &n=document->nodes[i];auto &g=graph.nodes[i];
+            g.state[0]=n.selection?(selectionKey==requestedSelectionKey?selectionSlots[i]:-2):-1;
+            g.state[1]=n.alphaInvert;g.state[2]=n.maskOnly;g.state[3]=n.selection.has_value()||n.hasEnabledWindow();
+            g.info[0]=int(n.alphaOperation);g.info[1]=n.alphaInputs.size();g.info[2]=n.selection.has_value()||!n.alphaInputs.empty()||n.alphaInvert;
+            for(int k=0;k<n.alphaInputs.size();k++){int j=0;while(document->nodes[j].id!=n.alphaInputs[k])j++;g.inputs[k]=float(j);}
+        }
+        updates->updateDynamicBuffer(alphaBuffer.get(),0,sizeof(graph),&graph);
         const float shView[4]={camera.eye.x(),camera.eye.y(),camera.eye.z(),float(scene->shDegree)};
         updates->updateDynamicBuffer(shViewBuffer.get(),0,16,shView);updates->updateDynamicBuffer(uniformBuffer.get(),0,sizeof(u),&u);updates->updateDynamicBuffer(colorTransformBuffer.get(),0,sizeof(transforms),&transforms);
         if(changed && !gpuActive && !indices.empty())updates->updateDynamicBuffer(indexBuffer.get(),0,int(indices.size()*4),indices.data());
@@ -302,6 +365,12 @@ static bool worldAxisParameter(QPointF point,QSize size,const sl::Camera &camera
 }
 void Viewport::mousePressEvent(QMouseEvent *e) {
     setFocus();lastMouse=e->pos();draggingWindow=false;
+    if(selectionTool>=0&&e->button()==Qt::LeftButton&&scene&&document){
+        auto renderSize=renderTarget()?renderTarget()->pixelSize():size();QPointF pixel(e->position().x()*renderSize.width()/width(),e->position().y()*renderSize.height()/height());
+        QElapsedTimer pickTimer;pickTimer.start();auto picked=sl::pickGaussian(*scene,camera,renderSize,pixel,document->time,maxSigma);setProperty("selectionPickMs",pickTimer.elapsed());
+        if(picked&&selectionPicked){int mode=selectionTool;if(e->modifiers()&(Qt::ControlModifier|Qt::MetaModifier))mode=2;else if(e->modifiers()&Qt::ShiftModifier)mode=1;selectionPicked(picked->gaussian,mode);}
+        else emit selectionStatus("此处没有可见高斯");e->accept();return;
+    }
     if(windowEditingEnabled && selectedWindow(document) && e->button()==Qt::LeftButton) {
         auto w=document->nodes[document->selected].windowAt(document->time);
         auto g=sl::windowGizmo(w,camera,projection(),size());
@@ -315,6 +384,7 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
     }
 }
 void Viewport::mouseMoveEvent(QMouseEvent *e) {
+    if(selectionTool>=0&&(e->buttons()&Qt::LeftButton)){e->accept();return;}
     if(e->buttons()==Qt::NoButton){
         const sl::GizmoHandle *h=nullptr;
         sl::WindowGizmo g;

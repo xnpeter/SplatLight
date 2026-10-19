@@ -8,6 +8,8 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <atomic>
+#include <QByteArray>
 class QRhi;class QRhiBuffer;class QRhiTexture;class QRhiSampler;
 class QRhiShaderResourceBindings;class QRhiGraphicsPipeline;
 class GuideOverlay;
@@ -21,6 +23,8 @@ public:
     ~Viewport() override;
     sl::Document *document=nullptr;
     bool windowEditingEnabled=true;
+    int selectionTool=-1; // -1 navigate, 0 replace, 1 add, 2 subtract
+    std::function<void(quint32,int)> selectionPicked;
     std::shared_ptr<sl::Scene> scene;
     sl::Camera camera;
     float maxSigma=.06f;
@@ -44,6 +48,7 @@ signals:
     void previewError(QString message);
     void scopesReady(ScopeFrame frame);
     void scopesError(QString message);
+    void selectionStatus(QString message);
 protected:
     void initialize(QRhiCommandBuffer *) override;
     void render(QRhiCommandBuffer *) override;
@@ -56,9 +61,17 @@ protected:
 private:
     void sortVisible(std::span<const uint32_t> candidates);
     void uploadScene(QRhiCommandBuffer *);
+    void bindScene();
+    void updateSelections();
+    void uploadSelections(QRhiCommandBuffer *);
+    QByteArray selectionKey,requestedSelectionKey;
+    std::shared_ptr<std::atomic<bool>> selectionCancel;
+    std::vector<float> selectionData{0};
+    std::array<int,16> selectionSlots{};
+    bool selectionDirty=true;
     QRhi *owner=nullptr;
-    std::unique_ptr<QRhiBuffer> indexBuffer,uniformBuffer,colorTransformBuffer,shViewBuffer;
-    std::unique_ptr<QRhiTexture> texture,shTexture;
+    std::unique_ptr<QRhiBuffer> indexBuffer,uniformBuffer,colorTransformBuffer,shViewBuffer,alphaBuffer;
+    std::unique_ptr<QRhiTexture> texture,shTexture,selectionTexture;
     std::unique_ptr<QRhiSampler> sampler;
     std::unique_ptr<QRhiShaderResourceBindings> bindings;
     std::unique_ptr<QRhiGraphicsPipeline> pipeline;

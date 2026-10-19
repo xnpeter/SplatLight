@@ -63,7 +63,7 @@ CPU and GPU limit extreme input, signed-power and final per-Gaussian values to t
 
 ## Export semantics
 
-Project format `.splatlight`, JSON version 3 (versions 1 and 2 remain readable; version 3 stores SH preview semantics and preview.maxProjectedSigma), contains a relative asset path, nodes, windows, view state and camera. `window.shape` is serialized as `ellipsoid`, `box` or `cylinder`; missing or unrecognized values fall back to Ellipsoid, preserving legacy ellipsoid/sphere projects. Slot zero retains the legacy `window` and `windowKeys` keys. Additional slots serialize as `extraWindows` entries with their own `window` and `windowKeys`; `selectedWindow` stores the active slot. Missing `extraWindows` reads as a single Window, missing `featherOut` defaults to zero, and selection is clamped to available slots. PLY remains unchanged. One project references one scene; no packed asset library or relocation UI yet.
+Project format `.splatlight`, JSON version 4 (versions 1–3 remain readable; version 4 adds immutable feature sidecars and alpha graph identities, version 3 stores SH preview semantics and preview.maxProjectedSigma), contains a relative asset path, nodes, windows, view state and camera. `window.shape` is serialized as `ellipsoid`, `box` or `cylinder`; missing or unrecognized values fall back to Ellipsoid, preserving legacy ellipsoid/sphere projects. Slot zero retains the legacy `window` and `windowKeys` keys. Additional slots serialize as `extraWindows` entries with their own `window` and `windowKeys`; `selectedWindow` stores the active slot. Missing `extraWindows` reads as a single Window, missing `featherOut` defaults to zero, and selection is clamped to available slots. PLY remains unchanged. One project references one scene; no packed asset library or relocation UI yet.
 
 Only global, time-independent grades can bake into SH0 in this version. A disabled/zero-mix Window does not block export; effective Windows do. Baking writes a new file atomically through QSaveFile, patches only f_dc float32 bytes, preserves all other properties and trailer data, and copies the associated `.4dv.json` from the UI export path. The source is never overwritten. Scenes with quarantined invalid records are refused for baking.
 
@@ -119,3 +119,17 @@ The Resolve-style effects library attaches an optional typed CST to a regular Pr
 A separate binding-2 UBO holds 16 × 80-byte CST records, with precomputed gamut matrices and transfer IDs. The existing 14560-byte main UBO stays unchanged. CPU and GPU skip exact identity transforms, preserve signed/HDR values within the existing ±60000 working safety range, and use the same documented curves. Normal rendering adds no readback or per-Gaussian CPU conversion. `qsb` dependency files track the shared GLSL include.
 
 Version 2 prevents old readers from silently ignoring the effect. Effect JSON declares type, version and Gaussian stage; malformed/unknown values fail before replacing the current project. History remains synchronous whole-document snapshots; a stable-ID graph and session-owned edit commands are still required before asynchronous graph/selection work, and are not claimed implemented here.
+
+
+### Magic Mask prototype
+
+See [MAGIC_MASK_PROTOTYPE.md](MAGIC_MASK_PROTOTYPE.md) for the verified boundary,
+interchange format and reproducible commands. `selection.cpp` owns immutable
+feature queries, contribution picking and the CPU alpha DAG. `viewport.cpp`
+queries features asynchronously, cancels stale work and uploads only changed
+selection planes. An additional 1616-byte uniform and RGBA32F weight texture
+keep the existing grade uniform below the minimum GPU uniform-buffer limit.
+The shader evaluates the same topological alpha graph before serial RGB grading;
+selection never changes Gaussian opacity. Missing analysis propagates an invalid
+state through the DAG and closes the resulting grade, including inverted masks.
+The alpha graph has stable IDs independent of node order and rejects cycles.

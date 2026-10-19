@@ -1,5 +1,6 @@
 #pragma once
 #include "colortransform.h"
+#include "selection.h"
 #include <optional>
 #include <array>
 #include <QVector3D>
@@ -31,6 +32,8 @@ struct Camera {
 };
 struct Scene {
     QString path;
+    QString assetHash;
+    std::shared_ptr<const FeatureField> features;
     std::vector<Splat> splats;
     // Channel-major: 15 higher SH coefficients + one padding float per channel.
     std::vector<std::array<float,48>> shRest;
@@ -69,6 +72,7 @@ struct WindowSlot {
     std::vector<WindowKey> keys;
 };
 struct Node {
+    QString id=newIdentity();
     QString name="Primary";
     bool enabled=true;
     std::optional<ColorSpaceTransform> cst; // Primary, then optional CST, then node mix / Window.
@@ -80,6 +84,10 @@ struct Node {
     std::vector<WindowKey> windowKeys;
     std::vector<WindowSlot> extraWindows;
     int selectedWindow=0;
+    std::optional<SmartSelection> selection;
+    QStringList alphaInputs;
+    AlphaOperation alphaOperation=AlphaOperation::Intersect;
+    bool alphaInvert=false, maskOnly=false;
     int windowCount() const;
     Window &activeWindow();
     const Window &activeWindow() const;
@@ -125,6 +133,8 @@ std::shared_ptr<Scene> loadPly(const QString &path);
 std::shared_ptr<Scene> demoScene();
 QVector3D grade(QVector3D rgb, const Node &node);
 QVector3D evaluate(QVector3D rgb, QVector3D pos, const Document &doc);
+QVector3D evaluateWithSelections(QVector3D rgb,QVector3D pos,const Document &doc,
+    const std::array<float,16> &selectionWeights);
 // Formal export accepts global nodes only; nonlinear SH3 output is approximate.
 bool canBake(const Document &doc);
 struct ExportReport {

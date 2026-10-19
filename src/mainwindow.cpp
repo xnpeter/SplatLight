@@ -170,8 +170,8 @@ void MainWindow::buildUi() {
     split->addWidget(nodesPanel);split->setStretchFactor(0,1);split->setStretchFactor(1,1);split->setSizes({750,690});
     clipTimeline=new ClipTimeline;clipTimeline->setFixedHeight(51);root->addWidget(clipTimeline);connect(clipTimeline,&ClipTimeline::seek,this,[this](float t){setPlaying(false);setTime(t);});
     auto tools=bar(root,34);auto group=new QButtonGroup(this);group->setExclusive(true);
-    QStringList tabNames={"Primaries - Color Wheels","Window","Tracker - Window"};
-    for(int i=0;i<3;i++){auto b=button("");b->setIcon(paletteIcon(i));b->setIconSize(QSize(28,24));b->setFixedSize(49,31);b->setToolTip(tabNames[i]);b->setCheckable(true);b->setObjectName("paletteButton");group->addButton(b,i);paletteButtons.push_back(b);tools->addWidget(b);connect(b,&QPushButton::toggled,this,[this,i](bool checked){if(checked)setPalette(i);});}tools->addStretch();tools->addWidget(caption("3D GAUSSIAN COLOR"));
+    QStringList tabNames={"Primaries - Color Wheels","Window","Tracker - Window","Magic Mask"};
+    for(int i=0;i<4;i++){auto b=button(i==3?"M":"");if(i<3)b->setIcon(paletteIcon(i));b->setIconSize(QSize(28,24));b->setFixedSize(49,31);b->setToolTip(tabNames[i]);b->setCheckable(true);b->setObjectName("paletteButton");group->addButton(b,i);paletteButtons.push_back(b);tools->addWidget(b);connect(b,&QPushButton::toggled,this,[this,i](bool checked){if(checked)setPalette(i);});}tools->addStretch();tools->addWidget(caption("3D GAUSSIAN COLOR"));
     auto bottom=new QSplitter(Qt::Horizontal);bottom->setHandleWidth(2);bottom->setFixedHeight(300);root->addWidget(bottom);
     auto palettePanel=new QWidget;auto pl=panel(palettePanel);auto ph=bar(pl,24);paletteTitle=new QLabel(tabNames[0]);paletteTitle->setStyleSheet("font-weight:600;");ph->addWidget(paletteTitle);ph->addStretch();auto resetGrade=button("↶");resetGrade->setToolTip("复位当前节点调色；保留 Window 和关键帧");ph->addWidget(resetGrade);
     connect(resetGrade,&QPushButton::clicked,this,[this]{this->resetGrade();});
@@ -297,6 +297,7 @@ void MainWindow::buildUi() {
     trackerGraph=new TrackerGraph;trackerGraph->document=&doc;tl->addWidget(trackerGraph,1);connect(trackerGraph,&TrackerGraph::seek,this,[this](float t){setPlaying(false);setTime(t);});
     auto trackerBottom=bar(tl,28);trackerLabel=caption("No tracking data");trackerBottom->addWidget(trackerLabel,1);auto method=new QComboBox;method->addItem("3D Gaussian Tracker");method->setToolTip("世界坐标三维跟踪：用高斯自身轨迹预测，再与起始帧的主体点云模板做稳健配准（不累积漂移）。\n不是 AI 主体分割或图像光流；请检查轨迹。旋转 / 缩放为可选实验项。");trackerBottom->addWidget(method);
     connect(removeKey,&QPushButton::clicked,this,[this]{auto pose=node().windowAt(doc.time);if(node().removeWindowKey(doc.time,.5f/view->scene->fps)){node().activeWindow()=pose;edited();refresh();}});connect(clearKeys,&QPushButton::clicked,this,[this]{node().activeWindow()=node().windowAt(doc.time);node().activeWindowKeys().clear();edited();refresh();});paletteStack->addWidget(trackerTab);
+    buildSelectionUi();
     bottom->addWidget(palettePanel);auto scopePanel=new QWidget;auto spl=panel(scopePanel);auto sh=bar(spl,24);sh->addWidget(new QLabel("Scopes"));sh->addStretch();auto scopeMode=new QComboBox;scopeMode->setObjectName("scopeMode");scopeMode->addItems({"Waveform","RGB Parade","Vectorscope","Histogram","CIE Chromaticity"});sh->addWidget(scopeMode);auto scopeLayout=new QComboBox;scopeLayout->setObjectName("scopeLayout");scopeLayout->addItems({"1","2","4"});scopeLayout->setToolTip("示波器布局：单图、双图、四图");sh->addWidget(scopeLayout);scopes=new ScopesWidget;scopes->setToolTip("完整视口 RGBA16F 浮点像素在 GPU 统计，1024 档；负值、超范围值单独计数。CIE 使用线性 Rec.709 参考假设，源颜色空间尚未标定。\n光谱轨迹数据：CIE (2019), DOI 10.25039/CIE.DS.mifmy4x4，CC BY-SA 4.0。");spl->addWidget(scopes,1);connect(scopeMode,qOverload<int>(&QComboBox::currentIndexChanged),scopes,&ScopesWidget::setMode);connect(scopes,&ScopesWidget::modeChanged,scopeMode,&QComboBox::setCurrentIndex);connect(scopeLayout,qOverload<int>(&QComboBox::currentIndexChanged),this,[this](int i){scopes->setLayoutCount(i==0?1:i==1?2:4);});bottom->addWidget(scopePanel);bottom->setSizes({780,660});bottom->setStretchFactor(0,1);bottom->setStretchFactor(1,1);
     auto footer=bar(root,29);auto brand=new QLabel("SplatLight");brand->setStyleSheet("font-weight:600;font-size:12px;");footer->addWidget(brand);footer->addStretch();auto colorPage=new QLabel("◉   Color");colorPage->setStyleSheet("color:#eee;border-bottom:2px solid #f44847;padding:4px 35px;");footer->addWidget(colorPage);footer->addStretch();footer->addWidget(caption("RGB Gaussian Studio"));
     statusLabel=new QLabel("就绪");statsLabel=new QLabel;statusBar()->addWidget(statusLabel,1);statusBar()->addPermanentWidget(statsLabel);statusBar()->setSizeGripEnabled(false);setPalette(0);
@@ -304,7 +305,7 @@ void MainWindow::buildUi() {
     shortcut("Space",[this]{setPlaying(!playback.isActive());});shortcut("Shift+H",[this]{mask->toggle();});shortcut("F",[this]{view->resetCamera();});
     shortcut("Right",[this]{setPlaying(false);setTime(doc.time+1/view->scene->fps);});shortcut("Left",[this]{setPlaying(false);setTime(doc.time-1/view->scene->fps);});
 }
-void MainWindow::setPalette(int i){paletteStack->setCurrentIndex(i);paletteButtons[i]->setChecked(true);paletteTitle->setText(QStringList{"Primaries - Color Wheels","Window","Tracker - Window"}[i]);}
+void MainWindow::setPalette(int i){paletteStack->setCurrentIndex(i);paletteButtons[i]->setChecked(true);paletteTitle->setText(QStringList{"Primaries - Color Wheels","Window","Tracker - Window","Magic Mask"}[i]);view->selectionTool=i==3?selectionTool->currentIndex()-1:-1;view->windowEditingEnabled=i!=3;}
 void MainWindow::addWindow(sl::WindowShape shape){
     if(tracking)return;
     auto &n=node();bool reuse=n.extraWindows.empty()&&!n.window.enabled&&n.windowKeys.empty();
@@ -370,7 +371,7 @@ void MainWindow::refreshEffects(){
 void MainWindow::refresh() {
     updating=true;const auto &n=node();sl::Wheel ws[]={n.lift,n.gamma,n.gain,n.offset};for(int i=0;i<4;i++){wheels[i]->setValue(ws[i]);masters[i]->setValue(ws[i].master);auto c=ws[i].value();for(int j=0;j<3;j++)channels[i*3+j]->setValue(c[j]);}
     float values[]={n.exposure,n.contrast,n.pivot,n.saturation*50,n.mix,n.temperature,n.tint,n.colorBoost,n.shadows,n.highlights,n.hue/3.6f+50,n.lumMix};for(int i=0;i<12;i++)primaryControls[i]->setValue(values[i]);refreshWindow();
-    refreshEffects();nodeEnabled->setChecked(n.enabled);mask->setChecked(doc.mask);guides->setChecked(doc.guides);bypassButton->setChecked(doc.bypass);
+    refreshEffects();refreshSelection();nodeEnabled->setChecked(n.enabled);mask->setChecked(doc.mask);guides->setChecked(doc.guides);bypassButton->setChecked(doc.bypass);
     nodeLabel->setText(QString("%1  /  %2").arg(doc.selected+1,2,10,QChar('0')).arg(n.name));graph->update();updating=false;refreshNodeActions();view->invalidate();updateTitle();
 }
 namespace {
@@ -382,7 +383,7 @@ bool editingText() {
     return false;
 }
 // Reset only primary color controls. Authored masks and animation are independent.
-void clearColor(sl::Node &n) {auto old=n;n=sl::Node{};n.name=old.name;n.enabled=old.enabled;n.window=old.window;n.windowKeys=old.windowKeys;n.extraWindows=old.extraWindows;n.selectedWindow=old.selectedWindow;n.cst=old.cst;}
+void clearColor(sl::Node &n) {auto old=n;n=sl::Node{};n.name=old.name;n.enabled=old.enabled;n.window=old.window;n.windowKeys=old.windowKeys;n.extraWindows=old.extraWindows;n.selectedWindow=old.selectedWindow;n.cst=old.cst;n.id=old.id;n.selection=old.selection;n.alphaInputs=old.alphaInputs;n.alphaOperation=old.alphaOperation;n.alphaInvert=old.alphaInvert;n.maskOnly=old.maskOnly;}
 }
 void MainWindow::buildNodeActions() {
     auto menu=new QMenu("节点",this);menuBar()->insertMenu(menuBar()->actions().last(),menu);
@@ -526,7 +527,7 @@ void MainWindow::addNode(int placement){
     int at=placement<0?doc.selected:placement>0?int(doc.nodes.size()):doc.selected+1;
     doc.nodes.insert(doc.nodes.begin()+at,n);doc.selected=at;graph->resetLayout();edited();flushHistory();refresh();
 }
-void MainWindow::deleteNode(){if(doc.nodes.size()==1){statusLabel->setText("至少保留一个节点；可使用复位当前调色。");return;}flushHistory();doc.nodes.erase(doc.nodes.begin()+doc.selected);doc.selected=std::min(doc.selected,int(doc.nodes.size())-1);graph->resetLayout();edited();flushHistory();refresh();}
+void MainWindow::deleteNode(){if(doc.nodes.size()==1){statusLabel->setText("至少保留一个节点；可使用复位当前调色。");return;}flushHistory();auto removed=node().id;for(auto &n:doc.nodes)n.alphaInputs.removeAll(removed);doc.nodes.erase(doc.nodes.begin()+doc.selected);doc.selected=std::min(doc.selected,int(doc.nodes.size())-1);graph->resetLayout();edited();flushHistory();refresh();}
 void MainWindow::moveNode(int d){int next=doc.selected+d;if(next<0 || next>=int(doc.nodes.size()))return;flushHistory();std::swap(doc.nodes[next],doc.nodes[doc.selected]);doc.selected=next;graph->resetLayout();edited();flushHistory();refresh();}
 void MainWindow::renameNode(){
     bool ok=false;auto name=QInputDialog::getText(this,"节点标签","名称",QLineEdit::Normal,node().name,&ok).trimmed();
@@ -534,7 +535,7 @@ void MainWindow::renameNode(){
 }
 void MainWindow::duplicateNode(){
     if(doc.nodes.size()>=sl::MaxNodes){statusLabel->setText("最多支持 16 个串行节点。");return;}
-    flushHistory();auto copied=node();copied.name+=" Copy";doc.nodes.insert(doc.nodes.begin()+doc.selected+1,copied);++doc.selected;
+    flushHistory();auto copied=node();copied.id=sl::newIdentity();copied.name+=" Copy";doc.nodes.insert(doc.nodes.begin()+doc.selected+1,copied);++doc.selected;
     graph->resetLayout();edited();flushHistory();refresh();
 }
 void MainWindow::copyNode(){auto mime=new QMimeData;mime->setData(NodeMime,QJsonDocument(node().json()).toJson(QJsonDocument::Compact));QApplication::clipboard()->setMimeData(mime);statusLabel->setText("已复制当前节点的颜色、Window 和跟踪关键帧。");}
@@ -543,8 +544,9 @@ void MainWindow::pasteNode(bool colorsOnly){
     auto bytes=mime->data(mime->hasFormat(NodeMime)?NodeMime:LegacyNodeMime);if(bytes.size()>1024*1024)return;QJsonParseError error;
     auto parsed=QJsonDocument::fromJson(bytes,&error);if(error.error!=QJsonParseError::NoError||!parsed.isObject())return;
     try {
-    auto pasted=sl::Node::fromJson(parsed.object());pasted.name=node().name;pasted.enabled=node().enabled;
-    if(colorsOnly){pasted.window=node().window;pasted.windowKeys=node().windowKeys;pasted.extraWindows=node().extraWindows;pasted.selectedWindow=node().selectedWindow;}
+    auto pasted=sl::Node::fromJson(parsed.object());pasted.name=node().name;pasted.enabled=node().enabled;pasted.id=node().id;
+    if(colorsOnly){pasted.selection=node().selection;pasted.alphaInputs=node().alphaInputs;pasted.alphaOperation=node().alphaOperation;pasted.alphaInvert=node().alphaInvert;pasted.maskOnly=node().maskOnly;pasted.window=node().window;pasted.windowKeys=node().windowKeys;pasted.extraWindows=node().extraWindows;pasted.selectedWindow=node().selectedWindow;}
+    auto candidate=doc;candidate.nodes[doc.selected]=pasted;sl::alphaOrder(candidate);
     flushHistory();node()=std::move(pasted);edited();flushHistory();refresh();
     } catch(const std::exception &error) {statusLabel->setText(QString("无法粘贴节点：%1").arg(QString::fromUtf8(error.what())));}
 }
@@ -561,7 +563,7 @@ void MainWindow::setTime(float t){if(!view->scene)return;if(tracking&&(view->doc
 }
 void MainWindow::setPlaying(bool b){if(b && (!view->scene || view->scene->duration<=0 || loading || tracking))return;if(b){playStart=doc.time;playbackClock.restart();playback.start();}else playback.stop();playButton->setText(b?"Ⅱ":"▶");}
 void MainWindow::updateTitle(){auto title=projectPath.isEmpty()?"Untitled":QFileInfo(projectPath).completeBaseName();setWindowTitle(QString("SplatLight%1 — %2").arg(dirty?" *":"").arg(title));projectLabel->setText(title+(dirty?"  •":""));}
-void MainWindow::applyScene(std::shared_ptr<sl::Scene> s){++revision;++trackingSession;if(trackCancel)trackCancel->store(true);trackCancel.reset();tracking=false;view->document=&doc;trackerGraph->document=&doc;view->windowEditingEnabled=true;trackerGraph->tracking=false;doc=sl::Document{};view->setScene(s);view->maxSigma=.06f;{QSignalBlocker block(screenLimit);screenLimit->setValue(6);}graph->resetLayout();projectPath.clear();dirty=false;history={doc.json()};historyIndex=0;historyTimer.stop();assetLabel->setText(s->path.isEmpty()?"DEMO / RGB COLOR FIELD":QFileInfo(s->path).fileName());setTime(0);refresh();}
+void MainWindow::applyScene(std::shared_ptr<sl::Scene> s){++revision;++trackingSession;if(trackCancel)trackCancel->store(true);trackCancel.reset();tracking=false;view->document=&doc;trackerGraph->document=&doc;view->windowEditingEnabled=true;trackerGraph->tracking=false;doc=sl::Document{};view->setScene(s);analysisPath.clear();view->maxSigma=.06f;{QSignalBlocker block(screenLimit);screenLimit->setValue(6);}graph->resetLayout();projectPath.clear();dirty=false;history={doc.json()};historyIndex=0;historyTimer.stop();assetLabel->setText(s->path.isEmpty()?"DEMO / RGB COLOR FIELD":QFileInfo(s->path).fileName());setTime(0);refresh();}
 void MainWindow::openAsset(QString path) {
     if(path.endsWith(".splatlight",Qt::CaseInsensitive)){loadProject(path);return;}
     loadScene(std::move(path));
@@ -574,7 +576,7 @@ void MainWindow::loadScene(QString path, std::optional<sl::Project> project, QSt
     connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,project=std::move(project),projectFile=std::move(projectFile)]{
         loading=false;try {auto s=watcher->result();
             applyScene(s);
-            if(project){doc=project->document;view->camera=project->camera;view->maxSigma=project->maxSigma;{QSignalBlocker block(screenLimit);screenLimit->setValue(project->maxSigma*100);}projectPath=projectFile;history={doc.json()};historyIndex=0;setTime(doc.time);refresh();}
+            if(project){doc=project->document;view->camera=project->camera;view->maxSigma=project->maxSigma;{QSignalBlocker block(screenLimit);screenLimit->setValue(project->maxSigma*100);}projectPath=projectFile;history={doc.json()};historyIndex=0;setTime(doc.time);refresh();if(!project->analysisPath.isEmpty())loadFeatures(project->analysisPath,false);}
             statusLabel->setText(QString("载入 %1 个高斯 · %2 fps · %3 s%4 · SH%5").arg(QLocale().toString(qint64(s->splats.size()))).arg(s->fps).arg(s->duration,0,'f',2).arg(s->rejected?QString(" · 已隔离 %1 个无效记录").arg(s->rejected):"").arg(s->shDegree));
             if(!smokeDirectory.isEmpty())runSmokeTest(smokeDirectory);
         }catch(const std::exception &e){statusLabel->setText("载入失败");if(!smokeDirectory.isEmpty()){qCritical("%s",e.what());qApp->exit(1);}else QMessageBox::critical(this,"无法载入",QString::fromUtf8(e.what()));}
@@ -587,7 +589,7 @@ void MainWindow::closeEvent(QCloseEvent *e){if(confirmDiscard()){if(trackCancel)
 bool MainWindow::saveProject(bool choose) {
     if(!view->scene || view->scene->path.isEmpty()){QMessageBox::information(this,"保存工程","请先打开一个实际 PLY 素材。");return false;}
     QString path=projectPath;if(path.isEmpty()||choose)path=QFileDialog::getSaveFileName(this,"保存 SplatLight 工程",projectPath,"SplatLight (*.splatlight)");if(path.isEmpty())return false;if(!path.endsWith(".splatlight"))path+=".splatlight";
-    try {sl::ProjectCodec::save(path,{doc,view->camera,view->scene->path,view->maxSigma});}
+    try {sl::ProjectCodec::save(path,{doc,view->camera,view->scene->path,view->maxSigma,analysisPath});}
     catch(const std::exception &e){QMessageBox::critical(this,"保存失败",QString::fromUtf8(e.what()));return false;}
     projectPath=path;dirty=false;updateTitle();statusLabel->setText("工程已保存，原始 PLY 未修改。");return true;
 }
@@ -601,7 +603,7 @@ void MainWindow::loadProject(QString path) {
 }
 void MainWindow::bakePly() {
     if(!view->scene||loading||exporting)return;
-    if(!sl::canBake(doc)){QMessageBox::information(this,"Window 请保存为工程","当前启用的三维 Window 随高斯运动改变选区，不能准确写入固定 SH 系数。\n请保存工程，或关闭 Window 后烘焙全局颜色。");return;}
+    if(!sl::canBake(doc)){QMessageBox::information(this,"选区请保存为工程","Window、Magic Mask 和 alpha 图请保存为工程。当前 PLY 烘焙只支持全局颜色。");return;}
     if(view->scene->path.isEmpty())return;
     auto path=QFileDialog::getSaveFileName(this,"烘焙到新 PLY",QFileInfo(view->scene->path).absolutePath()+"/graded.ply","PLY (*.ply)");if(path.isEmpty())return;if(!path.endsWith(".ply"))path+=".ply";
     setPlaying(false);statusLabel->setText("正在导出… SH3 非线性效果将近似拟合。");auto scene=view->scene;auto document=doc;

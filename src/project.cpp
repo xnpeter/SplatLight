@@ -20,6 +20,7 @@ void validateStructure(const QJsonObject &document, int version) {
         // envelope, or an older app could silently display a different grade.
         if (version == 1 && object.contains("cst"))
             fail("CST 效果需要版本 2 工程，不能按旧版工程解释。");
+        if(version<4&&(object.contains("selection")||!object["alphaInputs"].toArray().empty()||object["alphaInvert"].toBool()||object["maskOnly"].toBool()))fail("Alpha selections require project version 4.");
         if (object.contains("extraWindows") && !object.value("extraWindows").isArray())
             fail("工程包含无效的 Window 数组。");
         for (const auto &window : object.value("extraWindows").toArray())
@@ -35,7 +36,7 @@ Project ProjectCodec::decode(const QByteArray &bytes, const QString &projectPath
     const auto object = parsed.object();
     if (object.value("format").toString() != "splatlight") fail("不是 SplatLight 工程。");
     const auto version = object.value("version");
-    if (!version.isDouble() || (version.toDouble() != 1 && version.toDouble() != 2 && version.toDouble() != Version))
+    if (!version.isDouble() || (version.toDouble() != 1 && version.toDouble() != 2 && version.toDouble() != 3 && version.toDouble() != Version))
         fail("不支持此工程版本，请使用兼容的 SplatLight 版本打开。");
     // Early version-1 projects did not write this tag. Absence means legacy;
     // an explicit unknown tag must never silently adopt legacy color math.
@@ -56,6 +57,7 @@ Project ProjectCodec::decode(const QByteArray &bytes, const QString &projectPath
     project.document = Document::fromJson(object.value("document").toObject());
     project.camera = Camera::fromJson(object.value("camera").toObject());
     project.assetPath = QDir::cleanPath(QDir(QFileInfo(projectPath).absolutePath()).absoluteFilePath(asset.toString()));
+    if(object.contains("analysis")){if(!object["analysis"].isString())fail("Invalid analysis path.");auto path=object["analysis"].toString();if(!path.isEmpty())project.analysisPath=QDir::cleanPath(QDir(QFileInfo(projectPath).absolutePath()).absoluteFilePath(path));}
     return project;
 }
 QByteArray ProjectCodec::encode(const Project &project, const QString &projectPath) {
@@ -70,7 +72,9 @@ QByteArray ProjectCodec::encode(const Project &project, const QString &projectPa
             fail("工程 Window 数量或选择超出当前版本支持范围。");
     }
     if(!std::isfinite(project.maxSigma)||project.maxSigma<0||project.maxSigma>1)fail("工程屏幕上限无效。");
-    const QJsonObject object{{"format", "splatlight"}, {"version", Version}, {"colorModel", ColorModel},
+    alphaOrder(project.document);
+    if(!project.analysisPath.isEmpty()&&!QDir::isAbsolutePath(project.analysisPath))fail("Analysis path must be absolute.");
+    const QJsonObject object{{"analysis",project.analysisPath.isEmpty()?QString():QDir(QFileInfo(projectPath).absolutePath()).relativeFilePath(project.analysisPath)},{"format", "splatlight"}, {"version", Version}, {"colorModel", ColorModel},
         {"asset", QDir(QFileInfo(projectPath).absolutePath()).relativeFilePath(project.assetPath)},
         {"document", project.document.json()}, {"camera", project.camera.json()},
         {"preview",QJsonObject{{"maxProjectedSigma",project.maxSigma}}}};

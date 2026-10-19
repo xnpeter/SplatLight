@@ -199,6 +199,7 @@ void NodeGraph::dropEvent(QDropEvent *e){int i=hit(scenePoint(e->position()));if
 NodeGraph::NodeGraph(QWidget *p):QWidget(p){setAcceptDrops(true);setMinimumSize(270,160);setFocusPolicy(Qt::StrongFocus);setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);setToolTip("点击选择节点 · 拖动排列（不改变处理顺序） · 双击改名 · 右键节点菜单\n滚轮缩放 · 拖动空白区域或中键平移 · 双击空白自动排列");}
 void NodeGraph::setThumbnail(const QImage &image){thumbnail=image.scaled(180,100,Qt::KeepAspectRatio,Qt::SmoothTransformation);update();}
 QPoint NodeGraph::nodeCenter(int index) const {return (pan+card(index).center()*scale()).toPoint();}
+QPointF NodeGraph::alphaPort(int index,bool output) const {return pan+(output?card(index).topRight()+QPointF(7,44):card(index).topLeft()+QPointF(-7,44))*scale();}
 void NodeGraph::resetLayout(){positions.clear();pan=QPointF();zoom=1;update();}
 float NodeGraph::scale() const {int columns=std::max(1,(width()-110)/124),count=document?int(document->nodes.size()):1,rows=(count+columns-1)/columns;float fit=std::min(1.f,(height()-40.f)/std::max(100.f,rows*105.f));return zoom*std::max(.20f,fit);}
 QPointF NodeGraph::scenePoint(QPointF point) const {return (point-pan)/scale();}
@@ -212,6 +213,13 @@ void NodeGraph::paintEvent(QPaintEvent *) {
     auto link=[&](QPointF a,QPointF b){p.setPen(QPen(QColor("#8a8b8f"),1.3));p.drawLine(a,b);};
     if(!document->nodes.empty()){link(inlet,card(0).topLeft()+QPointF(-10,22));for(int i=1;i<int(document->nodes.size());i++)link(card(i-1).topRight()+QPointF(10,22),card(i).topLeft()+QPointF(-10,22));link(card(int(document->nodes.size())-1).topRight()+QPointF(10,22),outlet);}
     for(auto endpoint:{inlet,outlet}){p.setPen(QColor("#111216"));p.setBrush(QColor("#36373d"));p.drawRoundedRect(QRectF(endpoint-QPointF(6,11),QSizeF(12,22)),3,3);p.setBrush(QColor("#8fcb26"));p.drawEllipse(endpoint,3.5,3.5);}
+    p.setBrush(Qt::NoBrush);p.setPen(QPen(QColor("#24b4df"),1.5,Qt::DashLine));
+    for(int target=0;target<int(document->nodes.size());target++)for(auto id:document->nodes[target].alphaInputs){
+        for(int source=0;source<int(document->nodes.size());source++)if(document->nodes[source].id==id){
+            QPointF a=card(source).topRight()+QPointF(7,44),b=card(target).topLeft()+QPointF(-7,44);QPainterPath path(a);double dx=std::clamp(std::abs(b.x()-a.x())*.4,4.,60.);path.cubicTo(a+QPointF(dx,16),b+QPointF(-dx,16),b);p.drawPath(path);
+        }
+    }
+    if(alphaDragging>=0)p.drawLine(card(alphaDragging).topRight()+QPointF(7,44),alphaEnd);
     for(int i=0;i<int(document->nodes.size());i++) {
         auto &n=document->nodes[i];auto r=card(i);bool selected=i==document->selected;
         p.setPen(Qt::NoPen);p.setBrush(QColor(0,0,0,65));p.drawRoundedRect(r.translated(2,3),3,3);
@@ -221,6 +229,7 @@ void NodeGraph::paintEvent(QPaintEvent *) {
         p.setPen(QPen(n.enabled?QColor("#86aeca"):QColor("#55565a"),2));p.drawLine(preview.bottomLeft()+QPointF(0,3),preview.bottomRight()+QPointF(0,3));
         p.setPen(n.enabled?label:QColor("#78797b"));p.setFont(QFont("Arial",9));p.drawText(r.adjusted(6,46,-5,-2),Qt::AlignLeft|Qt::AlignVCenter,QString("%1").arg(i+1,2,10,QChar('0')));
         if(n.cst){p.setPen(n.cst->enabled?QColor("#90c8ed"):QColor("#777880"));p.setFont(QFont("Arial",8,QFont::Bold));p.drawText(r.adjusted(43,46,-5,-2),Qt::AlignRight|Qt::AlignVCenter,"FX");}
+        if(!n.cst&&(n.selection||n.maskOnly)){p.setPen(QColor("#24b4df"));p.drawText(r.adjusted(43,46,-5,-2),Qt::AlignRight|Qt::AlignVCenter,"α");}
         p.setFont(QFont("Arial",8));p.drawText(QRectF(r.x()-10,r.bottom()+6,r.width()+20,17),Qt::AlignCenter,p.fontMetrics().elidedText(n.name,Qt::ElideRight,105));
         for(int row=0;row<2;row++){QColor col=row?QColor("#24b4df"):QColor("#91c83f");p.setPen(QPen(QColor("#15161a"),.8));p.setBrush(col);QPointF a(r.left()-7,r.top()+22+22*row);p.drawPolygon(QPolygonF{a+QPointF(-3,-4),a+QPointF(4,0),a+QPointF(-3,4)});p.drawRect(QRectF(r.right()+3,r.top()+18+22*row,7,7));}
         if(!n.enabled){p.setPen(QPen(QColor("#aaaab0"),1));p.drawLine(preview.topLeft(),preview.bottomRight());}
@@ -228,16 +237,24 @@ void NodeGraph::paintEvent(QPaintEvent *) {
 }
 void NodeGraph::mousePressEvent(QMouseEvent *e){
     setFocus(Qt::MouseFocusReason);
-    int i=hit(scenePoint(e->position()));
+    auto point=scenePoint(e->position());
+    if(document)for(int j=0;j<int(document->nodes.size());j++){
+        if(QLineF(point,card(j).topRight()+QPointF(7,44)).length()<10&&e->button()==Qt::LeftButton){alphaDragging=j;alphaEnd=point;update();return;}
+        if(QLineF(point,card(j).topLeft()+QPointF(-7,44)).length()<10&&e->button()==Qt::RightButton){emit alphaDisconnected(j);return;}
+    }
+    int i=hit(point);
     if(e->button()==Qt::MiddleButton||(e->button()==Qt::LeftButton&&i<0)){panning=true;panLast=e->position();setCursor(Qt::ClosedHandCursor);return;}
     if(i>=0){emit selected(i);if(e->button()==Qt::LeftButton){dragging=i;dragOffset=scenePoint(e->position())-card(i).topLeft();setCursor(Qt::ClosedHandCursor);}}
 }
 void NodeGraph::contextMenuEvent(QContextMenuEvent *e){if(e->reason()==QContextMenuEvent::Mouse){int i=hit(scenePoint(e->pos()));if(i>=0)emit selected(i);}emit contextRequested(e->globalPos());e->accept();}
 void NodeGraph::mouseMoveEvent(QMouseEvent *e){
+    if(alphaDragging>=0){alphaEnd=scenePoint(e->position());update();return;}
     if(panning){pan+=e->position()-panLast;panLast=e->position();update();return;}
     if(dragging>=0&&(e->buttons()&Qt::LeftButton)){positions[dragging]=scenePoint(e->position())-dragOffset;update();}
 }
-void NodeGraph::mouseReleaseEvent(QMouseEvent *){dragging=-1;panning=false;unsetCursor();}
+void NodeGraph::mouseReleaseEvent(QMouseEvent *e){
+    if(alphaDragging>=0&&document){int source=alphaDragging;alphaDragging=-1;auto p=scenePoint(e->position());for(int j=0;j<int(document->nodes.size());j++)if(QLineF(p,card(j).topLeft()+QPointF(-7,44)).length()<12){emit alphaConnected(source,j);break;}update();}
+    dragging=-1;panning=false;unsetCursor();}
 void NodeGraph::mouseDoubleClickEvent(QMouseEvent *e){int i=hit(scenePoint(e->position()));if(i>=0)emit rename(i);else if(e->button()==Qt::LeftButton)resetLayout();}
 void NodeGraph::wheelEvent(QWheelEvent *e){auto before=scenePoint(e->position());zoom=std::clamp(zoom*std::pow(1.0015f,float(e->angleDelta().y())),.3f,3.f);pan=e->position()-before*scale();update();e->accept();}
 

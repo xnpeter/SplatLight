@@ -100,9 +100,12 @@ public:
     void setThumbnail(const QImage &image);
     void resetLayout();
     QPoint nodeCenter(int index) const;
+    QPointF alphaPort(int index,bool output) const;
 signals:
     void selected(int index);
     void effectDropped(int index);
+    void alphaConnected(int source,int target);
+    void alphaDisconnected(int target);
     void rename(int index);
     void contextRequested(QPoint globalPosition);
 protected:
@@ -123,7 +126,8 @@ private:
     int hit(QPointF p) const;
     QImage thumbnail;
     QHash<int,QPointF> positions;
-    int dragging=-1;
+    int dragging=-1,alphaDragging=-1;
+    QPointF alphaEnd;
     QPointF dragOffset, pan, panLast;
     float zoom=1;
     bool panning=false;

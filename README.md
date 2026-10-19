@@ -9,6 +9,14 @@ Qt 6 / C++20 原生桌面程序。Mac 使用 Metal，Windows 后端选用 Direct
 - 或打开 `dist/SplatLight.app`，再通过“Media Pool”选择 PLY。
 - 没有素材时显示一个程序生成的彩色高斯测试场景。
 
+## Magic Mask 验证分支
+
+新增统一的点选／加选／减选，以及节点蓝色虚线 alpha 连线和布尔运算。静态 3DGS 支持官方 SAGA 特征导入及 SAGA 风格分析原型；FreeTimeGS 使用 Split4D 思路的时序特征原型。离线分析在 CUDA 环境执行，结果可在 Mac 上直接使用。
+
+本工作区可双击 `验证 Magic Mask.command` 打开动态示例；命令行传入 `static` 打开静态示例。
+
+使用步骤、示例工程、实测结果和实现边界见 [Magic Mask 原型说明](docs/MAGIC_MASK_PROTOTYPE.md)。
+
 ## 已实现
 
 - 浮点 RGB / SH0 / SH3（按视角求值后调色）；时间透明度和线性运动；各向异性高斯投影与透明合成。
@@ -75,7 +83,7 @@ Window 的“Center on view”按钮适合快速定位。启用 Window 后，在
 
 列表每行独立启用／停用、反选。顶部 `Delete` 仅删除当前 Window；删除最后一个后保留停用的空白占位。选区的添加、删除与修改支持撤销。`Center on View` 只移动当前选区到视图中心并设置一个便于操作的初始尺寸。
 
-同一节点内，启用 Window 的权重取最大值形成并集，不把重叠区重复叠加调色。反选先作用于各个 Window，再参与并集；因此一个反选体积可能覆盖很广的区域。全部 Window 停用时，该节点恢复全局调色。`Shift+H` 是当前选中 Window 的检查视图，不是合并后遮罩。
+同一节点内，启用 Window 的权重取最大值形成并集，不把重叠区重复叠加调色。反选先作用于各个 Window，再参与并集；因此一个反选体积可能覆盖很广的区域。全部 Window 停用时，该节点恢复全局调色。`Shift+H` 在普通 Window 节点显示当前选中 Window；节点使用 Magic Mask 或 alpha 连线时，显示布尔运算后的有效 alpha。
 
 `Pos X/Y/Z` 是世界坐标中心；`Rot X/Y/Z` 是体积旋转。`Size X/Y/Z` 随形状有不同含义：
 

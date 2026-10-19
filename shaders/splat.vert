@@ -27,6 +27,11 @@ layout(binding=3) uniform sampler2D shData;
 layout(std140,binding=4) uniform ShView { vec4 eyeDegree; } sh;
 struct ColorTransformGpu { vec4 state; mat4 matrix; };
 layout(std140,binding=2) uniform ColorTransforms { ColorTransformGpu nodes[16]; } cst;
+struct AlphaNode { vec4 state; vec4 info; vec4 inputs[4]; };
+layout(std140,binding=5) uniform AlphaGraph { AlphaNode nodes[16]; vec4 order[4]; vec4 info; } ag;
+layout(binding=6) uniform sampler2D selectionData;
+float selectionWeight(int slot,int id){if(slot==-2)return 0.;if(slot<0)return 1.;int k=slot*int(ag.info.x)+id,t=k/4,width=textureSize(selectionData,0).x;return texelFetch(selectionData,ivec2(t%width,t/width),0)[k%4];}
+float combineAlpha(float a,float b,int op){if(op==1)return max(a,b);if(op==2)return max(0.,a-b);if(op==3)return abs(a-b);if(op==4)return a*b;return min(a,b);}
 #include "colortransform.glsl"
 vec3 applyCst(vec3 rgb,int index) {
     ColorTransformGpu effect=cst.nodes[index];
@@ -137,17 +142,24 @@ void main() {
     vec4 clip=u.projection*camera;
     clip.xy+=delta*2./u.frame.yz*clip.w;
     gl_Position=u.correction*clip;
+    float masks[16];bool validMasks[16];
+    for(int k=0;k<int(u.options.x);k++){
+        int n=int(ag.order[k/4][k%4]);
+        bool valid=int(ag.nodes[n].state.x)!=-2;float weight=nodeWindowWeight(u.nodes[n],p)*selectionWeight(int(ag.nodes[n].state.x),int(splatIndex));bool hasLocal=ag.nodes[n].state.w>.5;
+        for(int j=0;j<int(ag.nodes[n].info.y);j++){int inputIndex=int(ag.nodes[n].inputs[j/4][j%4]);valid=valid&&validMasks[inputIndex];float v=masks[inputIndex];if(!hasLocal){weight=v;hasLocal=true;}else weight=combineAlpha(weight,v,int(ag.nodes[n].info.x));}
+        validMasks[n]=valid;masks[n]=valid?(ag.nodes[n].state.y>.5?1.-weight:weight):0.;
+    }
     if(u.options.z<.5) {
         for(int n=0;n<int(u.options.x);n++) {
-            if(u.nodes[n].state.x>.5) {
-                float weight=nodeWindowWeight(u.nodes[n],p)*u.nodes[n].state.y;
+            if(u.nodes[n].state.x>.5 && ag.nodes[n].state.z<.5) {
+                float weight=masks[n]*u.nodes[n].state.y;
                 if(weight>0.)rgb=mix(rgb,applyCst(grade(rgb,u.nodes[n]),n),weight);
             }
         }
     }
     if(u.options.w>.5) {
         int selected=int(u.options.y);
-        float weight=windowWeight(u.nodes[selected].windows[int(u.nodes[selected].state.w)],p);
+        float weight=ag.nodes[selected].info.z>.5?masks[selected]:windowWeight(u.nodes[selected].windows[int(u.nodes[selected].state.w)],p);
         rgb=mix(vec3(dot(rgb,vec3(.2126,.7152,.0722))*.15),vec3(.12,.95,.65),weight);
     }
     color=vec4(clamp(rgb,vec3(-60000),vec3(60000)),alpha);
