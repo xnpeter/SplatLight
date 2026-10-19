@@ -8,4 +8,4 @@ script = ""
 [[actions]]
 name = "启动 SplatLight"
 icon = "run"
-command = "cd /Users/macbook/Documents/SplatLight && bash \"启动 SplatLight.command\""
+command = "open \"/Users/macbook/Documents/SplatLight/dist/SplatLight.app\""

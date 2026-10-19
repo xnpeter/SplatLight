@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 find_package(Qt6 6.7 REQUIRED COMPONENTS Core Gui GuiPrivate Widgets Concurrent ShaderTools)
 qt_add_executable(SplatLight MACOSX_BUNDLE
-    src/main.cpp src/project.cpp src/project.h src/model.cpp src/colortransform.cpp src/model.h src/viewport.cpp src/renderparameters.cpp src/viewport.h
+    src/main.cpp src/project.cpp src/project.h src/model.cpp src/shbake.cpp src/colortransform.cpp src/model.h src/viewport.cpp src/renderparameters.cpp src/viewport.h
     src/widgets.cpp src/widgets.h src/mainwindow.cpp src/mainwindow.h
     src/gpusort.cpp src/gpusort.h src/visibility.cpp src/preview.cpp src/preview.h src/windowgizmo.cpp src/windowgizmo.h src/scopes.cpp src/scopes.h)
 target_link_libraries(SplatLight PRIVATE Qt6::Widgets Qt6::GuiPrivate Qt6::Concurrent)
@@ -29,12 +29,12 @@ include(CTest)
 option(SPLATLIGHT_BUILD_SH3_EXPERIMENT "Build isolated SH3 bake/Window research tools" OFF)
 if(SPLATLIGHT_BUILD_SH3_EXPERIMENT)
     qt_add_executable(splatlight_sh3_bake experiments/sh3_bake/main.cpp experiments/sh3_bake/bake.cpp
-        src/model.cpp src/colortransform.cpp)
+        src/model.cpp src/shbake.cpp src/colortransform.cpp)
     target_include_directories(splatlight_sh3_bake PRIVATE src experiments/sh3_bake)
     target_link_libraries(splatlight_sh3_bake PRIVATE Qt6::Gui)
     if(BUILD_TESTING)
         qt_add_executable(sl_sh3_bake_tests experiments/sh3_bake/test_bake.cpp experiments/sh3_bake/bake.cpp
-            src/model.cpp src/project.cpp src/colortransform.cpp)
+            src/model.cpp src/shbake.cpp src/project.cpp src/colortransform.cpp)
         target_include_directories(sl_sh3_bake_tests PRIVATE src experiments/sh3_bake)
         target_link_libraries(sl_sh3_bake_tests PRIVATE Qt6::Gui)
         add_test(NAME sh3_bake_experiment COMMAND sl_sh3_bake_tests)
@@ -45,20 +45,20 @@ if(BUILD_TESTING)
     target_include_directories(sl_colortransform_tests PRIVATE src)
     target_link_libraries(sl_colortransform_tests PRIVATE Qt6::Gui)
     add_test(NAME color_transform COMMAND sl_colortransform_tests)
-    qt_add_executable(splatlight_tests tests/test_core.cpp src/model.cpp src/colortransform.cpp src/model.h)
+    qt_add_executable(splatlight_tests tests/test_core.cpp src/model.cpp src/shbake.cpp src/colortransform.cpp src/model.h)
     target_link_libraries(splatlight_tests PRIVATE Qt6::Gui)
     add_test(NAME core COMMAND splatlight_tests)
-    qt_add_executable(sl_project_tests tests/test_project.cpp src/project.cpp src/model.cpp src/colortransform.cpp)
+    qt_add_executable(sl_project_tests tests/test_project.cpp src/project.cpp src/model.cpp src/shbake.cpp src/colortransform.cpp)
     target_link_libraries(sl_project_tests PRIVATE Qt6::Gui)
     target_compile_definitions(sl_project_tests PRIVATE PROJECT_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     add_test(NAME project_codec COMMAND sl_project_tests)
-    qt_add_executable(sl_renderparameter_tests tests/test_renderparameters.cpp src/renderparameters.cpp src/model.cpp src/colortransform.cpp)
+    qt_add_executable(sl_renderparameter_tests tests/test_renderparameters.cpp src/renderparameters.cpp src/model.cpp src/shbake.cpp src/colortransform.cpp)
     target_link_libraries(sl_renderparameter_tests PRIVATE Qt6::Gui)
     add_test(NAME render_parameters COMMAND sl_renderparameter_tests)
-    qt_add_executable(sl_parameter_tests tests/test_parametercontrol.cpp src/widgets.cpp src/widgets.h src/model.cpp src/colortransform.cpp src/model.h)
+    qt_add_executable(sl_parameter_tests tests/test_parametercontrol.cpp src/widgets.cpp src/widgets.h src/model.cpp src/shbake.cpp src/colortransform.cpp src/model.h)
     target_link_libraries(sl_parameter_tests PRIVATE Qt6::Widgets)
     add_test(NAME parameter_control COMMAND sl_parameter_tests)
-    qt_add_executable(sl_scopeswidget_tests tests/test_scopeswidget.cpp src/widgets.cpp src/widgets.h src/model.cpp src/colortransform.cpp src/model.h)
+    qt_add_executable(sl_scopeswidget_tests tests/test_scopeswidget.cpp src/widgets.cpp src/widgets.h src/model.cpp src/shbake.cpp src/colortransform.cpp src/model.h)
     target_link_libraries(sl_scopeswidget_tests PRIVATE Qt6::Widgets)
     add_test(NAME scopes_widget COMMAND sl_scopeswidget_tests)
     set_tests_properties(scopes_widget PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -87,7 +87,7 @@ if(BUILD_TESTING)
     add_test(NAME preview_lifecycle COMMAND sl_preview_tests)
     set_tests_properties(preview_lifecycle PROPERTIES SKIP_RETURN_CODE 77)
     qt_add_executable(sl_windowgizmo_tests tests/test_windowgizmo.cpp src/windowgizmo.cpp src/windowgizmo.h
-        src/model.cpp src/colortransform.cpp src/viewport.cpp src/renderparameters.cpp src/viewport.h src/visibility.cpp src/gpusort.cpp src/preview.cpp src/scopes.cpp)
+        src/model.cpp src/shbake.cpp src/colortransform.cpp src/viewport.cpp src/renderparameters.cpp src/viewport.h src/visibility.cpp src/gpusort.cpp src/preview.cpp src/scopes.cpp)
     target_link_libraries(sl_windowgizmo_tests PRIVATE Qt6::Widgets Qt6::GuiPrivate)
     qt_add_shaders(sl_windowgizmo_tests "windowgizmo_test_shaders" PREFIX "/shaders" BASE "shaders"
         GLSL "440" HLSL 50 MSL 12
@@ -100,7 +100,7 @@ if(BUILD_TESTING)
 endif()
 
 # Manual real-GPU benchmark; not a headless CTest.
-qt_add_executable(splatlight_bench tests/bench_viewport.cpp src/model.cpp src/colortransform.cpp src/viewport.cpp src/renderparameters.cpp src/visibility.cpp src/gpusort.cpp src/preview.cpp src/windowgizmo.cpp src/scopes.cpp)
+qt_add_executable(splatlight_bench tests/bench_viewport.cpp src/model.cpp src/shbake.cpp src/colortransform.cpp src/viewport.cpp src/renderparameters.cpp src/visibility.cpp src/gpusort.cpp src/preview.cpp src/windowgizmo.cpp src/scopes.cpp)
 target_include_directories(splatlight_bench PRIVATE src)
 target_link_libraries(splatlight_bench PRIVATE Qt6::Widgets Qt6::GuiPrivate)
 qt_add_shaders(splatlight_bench "bench_shaders" PREFIX "/shaders" BASE "shaders"
@@ -111,7 +111,7 @@ qt_add_shaders(splatlight_bench "bench_shaders" PREFIX "/shaders" BASE "shaders"
     shaders/sort_scatter.comp shaders/sort_output.comp)
 
 # Full-resolution scope throughput in the actual animated viewport.
-qt_add_executable(splatlight_scopes_bench tests/bench_scopes_viewport.cpp src/model.cpp src/colortransform.cpp src/viewport.cpp src/renderparameters.cpp src/visibility.cpp src/gpusort.cpp src/preview.cpp src/windowgizmo.cpp src/scopes.cpp)
+qt_add_executable(splatlight_scopes_bench tests/bench_scopes_viewport.cpp src/model.cpp src/shbake.cpp src/colortransform.cpp src/viewport.cpp src/renderparameters.cpp src/visibility.cpp src/gpusort.cpp src/preview.cpp src/windowgizmo.cpp src/scopes.cpp)
 target_include_directories(splatlight_scopes_bench PRIVATE src)
 target_link_libraries(splatlight_scopes_bench PRIVATE Qt6::Widgets Qt6::GuiPrivate)
 qt_add_shaders(splatlight_scopes_bench "scopes_bench_shaders" PREFIX "/shaders" BASE "shaders"
@@ -121,7 +121,7 @@ qt_add_shaders(splatlight_scopes_bench "scopes_bench_shaders" PREFIX "/shaders" 
     shaders/sort_keys.comp shaders/sort_histogram.comp shaders/sort_prefix.comp
     shaders/sort_scatter.comp shaders/sort_output.comp)
 
-qt_add_executable(splatlight_verify tests/verify_viewport.cpp src/model.cpp src/colortransform.cpp src/viewport.cpp src/renderparameters.cpp src/visibility.cpp src/gpusort.cpp src/preview.cpp src/windowgizmo.cpp src/scopes.cpp)
+qt_add_executable(splatlight_verify tests/verify_viewport.cpp src/model.cpp src/shbake.cpp src/colortransform.cpp src/viewport.cpp src/renderparameters.cpp src/visibility.cpp src/gpusort.cpp src/preview.cpp src/windowgizmo.cpp src/scopes.cpp)
 target_include_directories(splatlight_verify PRIVATE src)
 target_link_libraries(splatlight_verify PRIVATE Qt6::Widgets Qt6::GuiPrivate)
 qt_add_shaders(splatlight_verify "verify_shaders" PREFIX "/shaders" BASE "shaders"
@@ -134,10 +134,10 @@ qt_add_shaders(splatlight_verify "verify_shaders" PREFIX "/shaders" BASE "shader
 # qt_add_shaders / qsb depfiles track the shared colortransform.glsl include.
 
 if(SPLATLIGHT_BUILD_SH3_EXPERIMENT)
-    qt_add_executable(splatlight_full_bake experiments/sh3_bake/full_bake.cpp experiments/sh3_bake/bake.cpp src/model.cpp src/colortransform.cpp src/project.cpp)
+    qt_add_executable(splatlight_full_bake experiments/sh3_bake/full_bake.cpp experiments/sh3_bake/bake.cpp src/model.cpp src/shbake.cpp src/colortransform.cpp src/project.cpp)
     target_include_directories(splatlight_full_bake PRIVATE src experiments/sh3_bake)
     target_link_libraries(splatlight_full_bake PRIVATE Qt6::Gui Qt6::Concurrent)
-    qt_add_executable(splatlight_render_project experiments/sh3_bake/render_project.cpp experiments/sh3_bake/verify_sh_preview.cpp experiments/sh3_bake/bake.cpp src/project.cpp src/model.cpp src/colortransform.cpp src/viewport.cpp src/renderparameters.cpp src/visibility.cpp src/gpusort.cpp src/preview.cpp src/windowgizmo.cpp src/scopes.cpp)
+    qt_add_executable(splatlight_render_project experiments/sh3_bake/render_project.cpp experiments/sh3_bake/verify_sh_preview.cpp experiments/sh3_bake/bake.cpp src/project.cpp src/model.cpp src/shbake.cpp src/colortransform.cpp src/viewport.cpp src/renderparameters.cpp src/visibility.cpp src/gpusort.cpp src/preview.cpp src/windowgizmo.cpp src/scopes.cpp)
     target_include_directories(splatlight_render_project PRIVATE src)
     target_link_libraries(splatlight_render_project PRIVATE Qt6::Widgets Qt6::GuiPrivate)
     qt_add_shaders(splatlight_render_project "render_project_shaders" PREFIX "/shaders" BASE "shaders"
@@ -146,3 +146,8 @@ if(SPLATLIGHT_BUILD_SH3_EXPERIMENT)
         shaders/scopes_clear.comp shaders/scopes_accumulate.comp shaders/scopes_plot.comp
         shaders/sort_keys.comp shaders/sort_histogram.comp shaders/sort_prefix.comp shaders/sort_scatter.comp shaders/sort_output.comp)
 endif()
+
+# Headless access to the production exporter, also used by real-asset validation.
+qt_add_executable(splatlight_export tools/export_project.cpp src/project.cpp src/model.cpp src/shbake.cpp src/colortransform.cpp)
+target_include_directories(splatlight_export PRIVATE src)
+target_link_libraries(splatlight_export PRIVATE Qt6::Gui)

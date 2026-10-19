@@ -20,6 +20,19 @@ Published piecewise constants are kept as published, including their rounding. T
 
 CST objects require exactly `type: "color-space-transform"`, `version: 1`, `stage: "gaussian"`, boolean `enabled`, boolean `chromaticAdaptation`, and string `inputGamut`, `outputGamut`, `inputTransfer`, `outputTransfer`. Unknown or missing fields, unknown IDs, invalid types and unsupported versions/stages are errors. Parsing is atomic: failure leaves the destination unchanged. There is no effect inferred from a missing effect in a legacy project.
 
+## PLY export
+
+Global SH3 CST is supported by the production exporter. Neutral primaries with
+Linear-to-Linear CST use an analytic transformation of all 16 RGB SH coefficient
+vectors, with the +0.5 DC bias handled explicitly. Node mixes and serial CSTs
+are included. A conservative all-direction working-range bound guards each
+intermediate matrix result; possible clamping falls back to fitting.
+Nonlinear curves and other primary adjustments use 128-direction QR projection.
+The exporter audits up to 1024 distributed source records using 257 separate
+sphere directions after float32 quantization. These are sampled Gaussian RGB
+errors, not pixel metrics or a quality guarantee. Windows remain project-only
+in the production exporter. See [implementation and real-asset validation](SH3_CST_EXPORT.md).
+
 ## Verification
 
 `test_colortransform.cpp` checks manufacturer sample values (including black/grey/white and LogC4 HDR), every analytic curve's negative/toe/HDR round trip, all gamut pairs' round trips, CAT02 white neutrality, ARRI's published AWG4→AP0 matrix, exact default identity, strict JSON and invalid enum rejection. The standalone CPU run passed 896 checks. Integration verification passed all 11 CTest targets and 169 real Metal grading comparisons (every input and output transfer, extreme values, identity, bypass, mix and Windows), with UI save/load/undo/drag-drop smoke checks also passing. Reports are `artifacts/cst-effects-output-parity.json` and `artifacts/cst-effects-ui/smoke.json`. These tests establish agreement with the application CPU reference, not full equivalence with Resolve. The shader functions in `shaders/colortransform.glsl` use the same curve definitions and integer codes.

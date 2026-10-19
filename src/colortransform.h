@@ -49,6 +49,8 @@ double encodeTransfer(double, TransferFunction);
 // Row/column access; multiplies a column RGB vector after transfer decoding.
 QMatrix3x3 colorTransformMatrix(const ColorSpaceTransform &);
 QVector3D transformColor(QVector3D, const ColorSpaceTransform &);
+// Reuse a matrix prepared by colorTransformMatrix for bulk conversion.
+QVector3D transformColor(QVector3D, const ColorSpaceTransform &, const QMatrix3x3 &);
 bool validColorSpaceTransform(const ColorSpaceTransform &);
 QJsonObject cstToJson(const ColorSpaceTransform &);
 // Strict schema, atomic parse: failure leaves the destination unchanged.

@@ -1,4 +1,5 @@
 #include "../src/model.h"
+#include "../src/shbake.h"
 #include <QCoreApplication>
 #include <QFile>
 #include <QJsonArray>
@@ -593,8 +594,74 @@ void fileTests(const QString &directory) {
         for(int k=0;k<15;k++)near(higher->shRest[row][channel*16+k],(channel*15+k+1)*.0125f*(row?-1:1),"reordered SH coefficient channel layout");
         near(higher->shRest[row][channel*16+15],0,"SH padding is zero");
     }
-    bool dcOnlyRejected=false;try{sl::exportPly(*higher,sl::Document{},directory+"/bad-sh3.ply");}catch(const std::exception &){dcOnlyRejected=true;}
-    check(dcOnlyRejected,"SH3 cannot accidentally use DC-only exporter");
+    auto neutralReport=sl::exportPly(*higher,sl::Document{},directory+"/neutral-sh3.ply");
+    check(neutralReport.analytic==2&&neutralReport.fitted==0,"SH3 neutral export uses analytic path");
+    check(read(directory+"/neutral-sh3.ply")==sh3.bytes,"SH3 neutral export preserves all coefficients and metadata");
+
+    auto coefficients=[&](const QByteArray &bytes,int row) {
+        sl::sh::Coefficients result{};
+        for(int c=0;c<3;c++)for(int k=0;k<16;k++) {
+            auto name=k?QString("f_rest_%1").arg(c*15+k-1):QString("f_dc_%1").arg(c);
+            result[k][c]=getFloat(bytes,sh3.offset+row*sh3.stride+sh3.fields.indexOf(name)*4);
+        }
+        return result;
+    };
+    sl::Document linear;
+    sl::ColorSpaceTransform effect;effect.inputGamut=sl::ColorGamut::Rec2020;effect.outputGamut=sl::ColorGamut::ACESAP1;
+    linear.nodes[0].cst=effect;linear.nodes[0].mix=.65f;
+    auto secondNode=linear.nodes[0];secondNode.cst->inputGamut=sl::ColorGamut::ACESAP1;
+    secondNode.cst->outputGamut=sl::ColorGamut::Rec709;secondNode.mix=.4f;
+    linear.nodes.push_back(secondNode);
+    auto report=sl::exportPly(*higher,linear,directory+"/linear-sh3.ply");
+    check(report.analytic==2&&report.fitted==0,"linear CST stack is analytic including node mixes");
+    const auto linearBytes=read(directory+"/linear-sh3.ply");
+    for(qsizetype i=0;i<linearBytes.size();i++) {
+        const auto property=i>=sh3.offset&&i<sh3.offset+2*sh3.stride?sh3.fields[(i-sh3.offset)%sh3.stride/4]:QString();
+        if(!property.startsWith("f_dc_")&&!property.startsWith("f_rest_"))check(linearBytes[i]==sh3.bytes[i],"SH3 export preserves every non-SH byte");
+    }
+    const auto validation=sl::sh::directions(513,.93);
+    for(int row=0;row<2;row++)for(const auto &direction:validation)
+        near(sl::sh::color(coefficients(linearBytes,row),direction),sl::evaluate(sl::sh::color(coefficients(sh3.bytes,row),direction),{},linear),"analytic CST agrees with live grade at independent directions");
+    bool higherChanged=false;
+    for(int k=1;k<16;k++)higherChanged|=coefficients(linearBytes,0)[k]!=coefficients(sh3.bytes,0)[k];
+    check(higherChanged,"CST updates high SH bands, not just DC");
+    auto nonlinear=linear;nonlinear.nodes.resize(1);nonlinear.nodes[0].cst->outputTransfer=sl::TransferFunction::SRGB;
+    auto fitted=sl::exportPly(*higher,nonlinear,directory+"/nonlinear-sh3.ply");
+    check(fitted.fitted==2&&fitted.analytic==0&&fitted.validated==2,"nonlinear CST is fitted and audited");
+    check(std::isfinite(fitted.rmse())&&fitted.rmse()>0,"nonlinear fitting exposes nonzero error");
+    const auto fittedBytes=read(directory+"/nonlinear-sh3.ply");double rawSquared=0,fitSquared=0;
+    for(int row=0;row<2;row++)for(const auto &direction:validation) {
+        auto original=sl::sh::color(coefficients(sh3.bytes,row),direction);
+        auto target=sl::evaluate(original,{},nonlinear),actual=sl::sh::color(coefficients(fittedBytes,row),direction);
+        rawSquared+=(original-target).lengthSquared();fitSquared+=(actual-target).lengthSquared();
+    }
+    check(fitSquared<rawSquared*.25,"nonlinear exported SH improves substantially over unconverted SH on held-out directions");
+    for(const auto &transfer:sl::transferRegistry()) {
+        auto pipeline=nonlinear;pipeline.nodes[0].cst->inputTransfer=sl::TransferFunction(transfer.code);
+        pipeline.nodes[0].cst->outputTransfer=sl::TransferFunction::Gamma24;
+        pipeline.nodes[0].exposure=.2f;pipeline.nodes.push_back(secondNode);
+        sl::sh::Baker prepared(pipeline);
+        for(const QVector3D rgb:{QVector3D(-.1f,.2f,.6f),QVector3D(.01f,.03f,.05f)})
+            near(prepared.target(rgb),sl::evaluate(rgb,{},pipeline),"prepared CST pipeline matches CPU grading with curves, primary controls, serial nodes and mix");
+    }
+    auto identity=nonlinear;identity.nodes[0].cst->inputGamut=identity.nodes[0].cst->outputGamut;
+    identity.nodes[0].cst->inputTransfer=identity.nodes[0].cst->outputTransfer;
+    auto identityReport=sl::exportPly(*higher,identity,directory+"/identity-sh3.ply");
+    check(identityReport.fitted==0&&read(directory+"/identity-sh3.ply")==sh3.bytes,"same-space nonlinear CST remains exact identity");
+    nonlinear.bypass=true;
+    sl::exportPly(*higher,nonlinear,directory+"/bypass-sh3.ply");
+    check(read(directory+"/bypass-sh3.ply")==sh3.bytes,"bypass preserves exact source SH bytes");
+    nonlinear.bypass=false;nonlinear.nodes[0].enabled=false;
+    sl::exportPly(*higher,nonlinear,directory+"/disabled-sh3.ply");
+    check(read(directory+"/disabled-sh3.ply")==sh3.bytes,"disabled CST node preserves source bytes");
+    linear.nodes[0].window.enabled=true;
+    throws([&]{sl::exportPly(*higher,linear,directory+"/window-sh3.ply");},"SH3 Window cannot silently become global");
+    check(!QFile::exists(directory+"/window-sh3.ply"),"rejected SH3 Window leaves no output");
+    linear.nodes[0].window.enabled=false;
+    auto extreme=coefficients(sh3.bytes,0);extreme[0][0]=1e7;
+    bool analytic=true;auto bounded=sl::sh::Baker(linear).bake(extreme,analytic);
+    check(!analytic&&std::isfinite(bounded[0][0]),"working-range clamp forces projection instead of falsely exact matrix path");
+    check(read(sh3Path)==sh3.bytes,"all SH3 exports preserve source file");
 
     check(scene->properties == fixture.fields && scene->stride == fixture.stride && scene->dataOffset == fixture.offset, "property layout retained");
     const auto &s = scene->splats[0];

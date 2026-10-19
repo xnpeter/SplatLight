@@ -220,6 +220,9 @@ QMatrix3x3 colorTransformMatrix(const ColorSpaceTransform &t) {
   return q;
 }
 QVector3D transformColor(QVector3D v, const ColorSpaceTransform &t) {
+  return transformColor(v,t,colorTransformMatrix(t));
+}
+QVector3D transformColor(QVector3D v, const ColorSpaceTransform &t, const QMatrix3x3 &m) {
   if (!validColorSpaceTransform(t))
     throw std::invalid_argument("Unknown CST enum");
   if (!t.enabled ||
@@ -231,7 +234,6 @@ QVector3D transformColor(QVector3D v, const ColorSpaceTransform &t) {
   // Bound exponential overflow before a matrix can evaluate zero * infinity.
   for (double &x : a)
     x = std::clamp(x, -60000., 60000.);
-  auto m = colorTransformMatrix(t);
   QVector3D out;
   for (int r = 0; r < 3; r++) {
     double x = 0;

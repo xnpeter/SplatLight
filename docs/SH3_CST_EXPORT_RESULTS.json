@@ -1,0 +1,85 @@
+{
+  "date": "2026-10-20",
+  "asset": "cook_spinach_full_sh3_opt.ply",
+  "gaussians": 12876097,
+  "tests": "12 CTest targets passed; latest core test 6725 assertions",
+  "scope": "full asset; explicit Rec709/Linear input assumption for numerical comparison, not inferred camera encoding; three views x twelve times per case; same desktop renderer and settings; displayed RGB8",
+  "linear": {
+    "conversion": "Rec709/Linear -> Rec2020/Linear",
+    "export": {
+      "analytic_gaussians": 12876097,
+      "fit_directions": 128,
+      "fitted_gaussians": 0,
+      "metric": "sampled Gaussian signed RGB, not rendered pixels; no maximum-error guarantee",
+      "output": "artifacts/sh3-cst-export-validation/linear.ply",
+      "rgb_max_error": 2.384185791015625e-07,
+      "rgb_rmse": 1.9164537317531272e-08,
+      "seconds": 5.661,
+      "source": "/Users/macbook/Downloads/cook_spinach_full_sh3_opt.ply",
+      "validated_gaussians": 1024,
+      "validation_directions": 257
+    },
+    "integrity": {
+      "gaussians": 12876097,
+      "changed": 12876097,
+      "header_non_sh_and_trailer_identical": true,
+      "bytes": 3296310539
+    },
+    "pairs": 36,
+    "worst_rmse_frame": {
+      "view": "view-15",
+      "file": "frame_010.png",
+      "time": 9,
+      "rmse_255": 0.0033544853795319796,
+      "mae_255": 1.125257222156506e-05,
+      "max_channel_255": 1.0,
+      "pixels_over_2": 0.0,
+      "pixels_over_8": 0.0,
+      "psnr_db": 97.61828554166252
+    },
+    "rmse_range_255": [
+      0.0023719794116914272,
+      0.0033544853795319796
+    ],
+    "max_channel_all_frames_255": 1.0
+  },
+  "nonlinear": {
+    "conversion": "Rec709/Linear -> Rec2020/sRGB",
+    "export": {
+      "analytic_gaussians": 0,
+      "fit_directions": 128,
+      "fitted_gaussians": 12876097,
+      "metric": "sampled Gaussian signed RGB, not rendered pixels; no maximum-error guarantee",
+      "output": "artifacts/sh3-cst-export-validation/nonlinear.ply",
+      "rgb_max_error": 6.825970785692334,
+      "rgb_rmse": 0.1498554279137494,
+      "seconds": 28.66,
+      "source": "/Users/macbook/Downloads/cook_spinach_full_sh3_opt.ply",
+      "validated_gaussians": 1024,
+      "validation_directions": 257
+    },
+    "integrity": {
+      "gaussians": 12876097,
+      "changed": 12876097,
+      "header_non_sh_and_trailer_identical": true,
+      "bytes": 3296310539
+    },
+    "pairs": 36,
+    "worst_rmse_frame": {
+      "view": "view+15",
+      "file": "frame_006.png",
+      "time": 5,
+      "rmse_255": 18.895578384399414,
+      "mae_255": 7.531500816345215,
+      "max_channel_255": 241.0,
+      "pixels_over_2": 0.4041628086419753,
+      "pixels_over_8": 0.2621330054012346,
+      "psnr_db": 22.60359980872174
+    },
+    "rmse_range_255": [
+      14.675052642822266,
+      18.895578384399414
+    ],
+    "max_channel_all_frames_255": 255.0
+  }
+}

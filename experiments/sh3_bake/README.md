@@ -3,8 +3,9 @@
 Isolated, opt-in research tools for `codex/explore-sh3-window-bake`.
 They reuse `sl::grade`, `Node::windowWeight`, animation interpolation and
 `trackWindow`; there is no second implementation of the desktop color controls.
-The normal application still accepts SH0 only. This experiment does not change
-the `.splatlight` project's `training-rgb-sh0` color-model tag.
+The desktop now supports SH0/SH3 preview and global SH3 export, including CST.
+See [production export](../../docs/SH3_CST_EXPORT.md). This experiment retains
+the additional tracked-Window temporal approximation policies.
 
 ## Build and test
 
@@ -85,8 +86,7 @@ Recipes use a separate explicit format:
 Use `--recipe file.json` instead of the exposure/gamma/shadows flags. The full
 existing `Document` schema, including CST, serial nodes, multiple Windows,
 rotation, feather, inversion and keys, is accepted. `--save-recipe` writes the
-normalized document, range, color policy and Window policy for reuse. It does
-not make the desktop app able to open SH3; this is an experimental recipe.
+normalized document, range, color policy and Window policy for reuse. This is a separate experimental recipe, not a desktop project.
 Explicit CLI range/Window policy flags override saved values. `--nonnegative`
 can enable the alternate clamped policy; to return to signed policy, change
 the recipe's `colorPolicy`. `--input` remains explicit, allowing a recipe to be
@@ -97,8 +97,8 @@ not the recipe.
 sample's geometry and the selected node/Window, replaces that Window's keys,
 then audits and bakes. Failed tracking aborts; partial results are not applied.
 No drawing interface is introduced by this experiment. The production UI
-already draws/tracks Windows on supported SH0 scenes; SH3 display/UI integration
-remains future work.
+already draws/tracks Windows on SH0 and SH3 scenes; production PLY export
+continues to reject active Windows.
 
 ## What the policies mean
 

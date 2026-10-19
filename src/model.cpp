@@ -1,4 +1,7 @@
 #include "model.h"
+#include "shbake.h"
+#include <future>
+#include <thread>
 #include <QSet>
 #include <QFile>
 #include <QFileInfo>
@@ -586,8 +589,14 @@ std::shared_ptr<Scene> demoScene() {
 bool canBake(const Document &d) {
     if(d.bypass)return true;for(auto &n:d.nodes)if(n.enabled && n.mix>0 && n.hasEnabledWindow())return false;return true;
 }
-void exportPly(const Scene &s,const Document &d,const QString &path) {
-    if(s.shDegree>0)fail("SH3 requires angular fitting. Use the SH3 bake experiment; DC-only export is disabled.");
+double ExportReport::rmse() const {return channels?std::sqrt(squaredError/channels):0;}
+QJsonObject ExportReport::json() const {
+    return {{"analytic_gaussians",double(analytic)},{"fitted_gaussians",double(fitted)},
+        {"validated_gaussians",double(validated)},{"rgb_rmse",rmse()},{"rgb_max_error",maxError},
+        {"fit_directions",128},{"validation_directions",257},
+        {"metric","sampled Gaussian signed RGB, not rendered pixels; no maximum-error guarantee"}};
+}
+ExportReport exportPly(const Scene &s,const Document &d,const QString &path,const std::function<void(float)> &progress) {
     if(s.rejected>0)fail("This scene contains invalid source records. Repair them before baking.");
     if(!canBake(d))fail("Window effects depend on time. Save the project instead; PLY bake supports global nodes only.");
     if(s.path.isEmpty())fail("Demo scene cannot be exported.");
@@ -596,15 +605,68 @@ void exportPly(const Scene &s,const Document &d,const QString &path) {
     QSaveFile out(path);if(!out.open(QIODevice::WriteOnly))fail(out.errorString());
     auto write=[&](const QByteArray &b){if(out.write(b)!=b.size())fail(out.errorString());};
     write(in.read(s.dataOffset));int dc[3];for(int k=0;k<3;k++)dc[k]=s.properties.indexOf(QString("f_dc_%1").arg(k));
+    ExportReport report;
+    std::optional<sh::Baker> baker;
+    std::vector<sh::Basis> validation;
+    int offsets[16][3]{};
+    if(s.shDegree==3) {
+        baker.emplace(d);validation=sh::directions(257,.731);
+        for(int c=0;c<3;c++) {
+            offsets[0][c]=dc[c]*4;
+            for(int k=1;k<16;k++)offsets[k][c]=s.properties.indexOf(QString("f_rest_%1").arg(c*15+k-1))*4;
+        }
+    }
+    const size_t auditStep=std::max(size_t(1),(s.splats.size()+1023)/1024);
     for(size_t base=0;base<s.splats.size();base+=16384) {
         auto n=std::min(size_t(16384),s.splats.size()-base);auto bytes=in.read(qint64(n)*s.stride);
         if(bytes.size()!=qint64(n)*s.stride)fail("Source changed or was truncated.");
-        for(size_t j=0;j<n;j++) {
+        if(baker) {
+            // Disjoint raw byte ranges; all futures complete before the buffer is written.
+            char *raw=bytes.data();
+            const size_t workers=std::min(size_t(8),size_t(std::max(1u,std::thread::hardware_concurrency())));
+            std::vector<std::future<ExportReport>> jobs;
+            for(size_t worker=0;worker<workers;worker++)jobs.push_back(std::async(std::launch::async,[&,worker] {
+                ExportReport part;
+                for(size_t j=n*worker/workers;j<n*(worker+1)/workers;j++) {
+                    char *record=raw+j*s.stride;sh::Coefficients source{};
+                    for(int k=0;k<16;k++)for(int c=0;c<3;c++) {
+                        quint32 u=qFromLittleEndian<quint32>(record+offsets[k][c]);float v;std::memcpy(&v,&u,4);
+                        if(!std::isfinite(v))fail("Source contains non-finite SH coefficients.");
+                        source[k][c]=v;
+                    }
+                    bool analytic=false;auto result=baker->bake(source,analytic);
+                    if(analytic)++part.analytic;else ++part.fitted;
+                    if((base+j)%auditStep==0) {
+                        ++part.validated;
+                        for(const auto &direction:validation) {
+                            const auto actual=sh::color(result,direction),target=baker->target(sh::color(source,direction));
+                            for(int c=0;c<3;c++) {
+                                const double error=std::abs(double(actual[c])-target[c]);
+                                part.squaredError+=error*error;part.maxError=std::max(part.maxError,error);++part.channels;
+                            }
+                        }
+                    }
+                    for(int k=0;k<16;k++)for(int c=0;c<3;c++) {
+                        float v=float(result[k][c]);if(!std::isfinite(v))fail("Grade produced non-finite SH coefficients.");
+                        quint32 u;std::memcpy(&u,&v,4);qToLittleEndian(u,record+offsets[k][c]);
+                    }
+                }
+                return part;
+            }));
+            for(auto &job:jobs) {
+                const auto part=job.get();report.analytic+=part.analytic;report.fitted+=part.fitted;
+                report.validated+=part.validated;report.channels+=part.channels;
+                report.squaredError+=part.squaredError;report.maxError=std::max(report.maxError,part.maxError);
+            }
+        } else for(size_t j=0;j<n;j++) {
             const auto &a=s.splats[base+j];auto c=evaluate({a.color[0],a.color[1],a.color[2]}, {},d);
             for(int k=0;k<3;k++){float x=(c[k]-.5f)/ShC0;if(!std::isfinite(x))fail("Grade produced non-finite color.");quint32 u;std::memcpy(&u,&x,4);qToLittleEndian(u,bytes.data()+j*s.stride+dc[k]*4);}
-        }write(bytes);
+        }
+        write(bytes);
+        if(progress)progress(float(base+n)/s.splats.size());
     }
     // Preserve any trailing metadata bytes.
     while(!in.atEnd())write(in.read(1024*1024));if(!out.commit())fail(out.errorString());
+    return report;
 }
 }

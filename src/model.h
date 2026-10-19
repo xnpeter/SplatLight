@@ -125,7 +125,14 @@ std::shared_ptr<Scene> loadPly(const QString &path);
 std::shared_ptr<Scene> demoScene();
 QVector3D grade(QVector3D rgb, const Node &node);
 QVector3D evaluate(QVector3D rgb, QVector3D pos, const Document &doc);
-// Only time-invariant, window-free grades are exactly bakeable by this prototype.
+// Formal export accepts global nodes only; nonlinear SH3 output is approximate.
 bool canBake(const Document &doc);
-void exportPly(const Scene &scene, const Document &doc, const QString &path);
+struct ExportReport {
+    quint64 analytic=0, fitted=0, validated=0, channels=0;
+    double squaredError=0, maxError=0;
+    double rmse() const;
+    QJsonObject json() const;
+};
+ExportReport exportPly(const Scene &scene, const Document &doc, const QString &path,
+                      const std::function<void(float)> &progress = {});
 }

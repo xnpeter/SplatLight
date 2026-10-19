@@ -1,3 +1,4 @@
+#include <atomic>
 #include "mainwindow.h"
 #include "viewport.h"
 #include "widgets.h"
@@ -111,7 +112,7 @@ void MainWindow::buildUi() {
     auto edit=menuBar()->addMenu("编辑");auto undoAction=edit->addAction("撤销");undoAction->setShortcut(QKeySequence::Undo);connect(undoAction,&QAction::triggered,this,[this]{undo(-1);});
     auto redo=edit->addAction("重做");redo->setShortcut(QKeySequence::Redo);connect(redo,&QAction::triggered,this,[this]{undo(1);});
     auto help=menuBar()->addMenu("帮助");connect(help->addAction("操作与原型边界"),&QAction::triggered,this,[this]{QMessageBox::information(this,"SplatLight 0.1",QString::fromUtf8(
-        "左拖：旋转相机；右拖或 Shift 拖：平移；滚轮：推拉。\n拖 Window 中心十字或 Alt+左拖：移动 Window；Alt+滚轮：缩放。\nSpace：播放；左右方向键：逐帧；Shift+D：旁路；Shift+H：遮罩预览；F：重置相机。\n节点菜单列出所有节点操作与快捷键；右键节点打开菜单，双击改名。色轮双击：复位偏色；Shift：精调。\n\n这是高斯级 RGB 调色原型，LGG 使用自己的明确数学定义，不等同于 Resolve 的数值。\n素材保持训练 RGB 编码；尚未接入 OCIO、HDR 或显示器校准。\nSH0 / SH3 预览支持三维 Window，轨迹和屏幕上限保存在工程中。内置 PLY 导出目前支持无 Window 的 SH0；SH3 拟合烘焙仍在实验工具中。\n最多 16 个串行节点；暂不支持并行、图层混合、Outside、Splitter/Combiner 节点。\n拖动节点只调整布局；用处理顺序菜单改变串行顺序。复制与粘贴含 Window 及跟踪数据；仅粘贴颜色可保留目标跟踪。\n常用快捷键参考 Resolve Color 页；尚非完整功能或行为复刻。当前只有一个节点树，Alt+D 与 Shift+D 均旁路调色，保留单节点启停状态。输入文字或数值时不触发节点快捷键。Mac Metal 为首测目标；Windows D3D12 需实机验证。"));});
+        "左拖：旋转相机；右拖或 Shift 拖：平移；滚轮：推拉。\n拖 Window 中心十字或 Alt+左拖：移动 Window；Alt+滚轮：缩放。\nSpace：播放；左右方向键：逐帧；Shift+D：旁路；Shift+H：遮罩预览；F：重置相机。\n节点菜单列出所有节点操作与快捷键；右键节点打开菜单，双击改名。色轮双击：复位偏色；Shift：精调。\n\n这是高斯级 RGB 调色原型，LGG 使用自己的明确数学定义，不等同于 Resolve 的数值。\n素材保持训练 RGB 编码；尚未接入 OCIO、HDR 或显示器校准。\nSH0 / SH3 预览支持三维 Window，轨迹和屏幕上限保存在工程中。内置 PLY 导出支持无 Window 的 SH0 / SH3；SH3 纯线性 CST 解析转换，非线性效果近似拟合。\n最多 16 个串行节点；暂不支持并行、图层混合、Outside、Splitter/Combiner 节点。\n拖动节点只调整布局；用处理顺序菜单改变串行顺序。复制与粘贴含 Window 及跟踪数据；仅粘贴颜色可保留目标跟踪。\n常用快捷键参考 Resolve Color 页；尚非完整功能或行为复刻。当前只有一个节点树，Alt+D 与 Shift+D 均旁路调色，保留单节点启停状态。输入文字或数值时不触发节点快捷键。Mac Metal 为首测目标；Windows D3D12 需实机验证。"));});
     auto central=new QWidget;setCentralWidget(central);auto root=panel(central);
     auto top=bar(root,33);auto import=button("▣  Media Pool");connect(import,&QPushButton::clicked,open,&QAction::trigger);top->addWidget(import);
     auto projects=button("Open Project");connect(projects,&QPushButton::clicked,openProject,&QAction::trigger);top->addWidget(projects);
@@ -599,13 +600,24 @@ void MainWindow::loadProject(QString path) {
     }catch(const std::exception &e){QMessageBox::critical(this,"打开失败",QString::fromUtf8(e.what()));}
 }
 void MainWindow::bakePly() {
-    if(view->scene && view->scene->shDegree>0){QMessageBox::information(this,"SH3 拟合烘焙","SH3 的角度与时间拟合仍在实验工具中。请保存工程以保留 Window、轨迹和固定调色。内置导出暂不支持 SH3。");return;}
-    if(!sl::canBake(doc)){QMessageBox::information(this,"Window 请保存为工程","当前启用的三维 Window 随高斯运动改变选区，不能准确写入固定 SH0。\n请保存工程，或关闭 Window 后烘焙全局颜色。");return;}
+    if(!view->scene||loading||exporting)return;
+    if(!sl::canBake(doc)){QMessageBox::information(this,"Window 请保存为工程","当前启用的三维 Window 随高斯运动改变选区，不能准确写入固定 SH 系数。\n请保存工程，或关闭 Window 后烘焙全局颜色。");return;}
     if(view->scene->path.isEmpty())return;
     auto path=QFileDialog::getSaveFileName(this,"烘焙到新 PLY",QFileInfo(view->scene->path).absolutePath()+"/graded.ply","PLY (*.ply)");if(path.isEmpty())return;if(!path.endsWith(".ply"))path+=".ply";
-    setPlaying(false);statusLabel->setText("正在导出…");auto scene=view->scene;auto document=doc;
-    auto watcher=new QFutureWatcher<QString>(this);connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher]{auto err=watcher->result();if(err.isEmpty())statusLabel->setText("已导出新的 PLY 和播放元数据。");else QMessageBox::critical(this,"导出失败",err);watcher->deleteLater();});
-    watcher->setFuture(QtConcurrent::run([scene,document,path]()->QString{try{sl::exportPly(*scene,document,path);QFile source(QFileInfo(scene->path).absolutePath()+"/"+QFileInfo(scene->path).completeBaseName()+".4dv.json");if(source.open(QIODevice::ReadOnly)){QSaveFile side(QFileInfo(path).absolutePath()+"/"+QFileInfo(path).completeBaseName()+".4dv.json");auto data=source.readAll();if(!side.open(QIODevice::WriteOnly)||side.write(data)!=data.size()||!side.commit())return "PLY 已导出，但播放元数据写入失败。";}return {};}catch(const std::exception &e){return QString::fromUtf8(e.what());}}));
+    setPlaying(false);statusLabel->setText("正在导出… SH3 非线性效果将近似拟合。");auto scene=view->scene;auto document=doc;
+    exporting=true;auto percent=std::make_shared<std::atomic<int>>(0);
+    auto report=std::make_shared<sl::ExportReport>();
+    auto watcher=new QFutureWatcher<QString>(this);connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,report]{exporting=false;auto err=watcher->result();if(err.isEmpty()) {
+        QString message="已导出新的 PLY。";
+        if(report->analytic||report->fitted)message+=QString(" 解析 %1 / 拟合 %2 个高斯；抽样 RGB RMSE %3，最大误差 %4（非像素指标）。")
+            .arg(report->analytic).arg(report->fitted).arg(report->rmse(),0,'g',4).arg(report->maxError,0,'g',4);
+        statusLabel->setText(message);
+        if(report->fitted)QMessageBox::information(this,"SH3 近似烘焙完成",message+"\n非线性结果受 SH3 阶数限制；请检查实际机位画面。重新打开烘焙 PLY 时不要重复应用原调色。");
+    }else QMessageBox::critical(this,"导出失败",err);watcher->deleteLater();});
+    auto progressTimer=new QTimer(watcher);progressTimer->setInterval(500);
+    connect(progressTimer,&QTimer::timeout,this,[this,percent]{statusLabel->setText(QString("正在烘焙 PLY… %1%").arg(percent->load()));});
+    connect(watcher,&QFutureWatcherBase::finished,progressTimer,&QTimer::stop);progressTimer->start();
+    watcher->setFuture(QtConcurrent::run([scene,document,path,report,percent]()->QString{try{*report=sl::exportPly(*scene,document,path,[percent](float p){percent->store(int(p*100));});QFile source(QFileInfo(scene->path).absolutePath()+"/"+QFileInfo(scene->path).completeBaseName()+".4dv.json");if(source.open(QIODevice::ReadOnly)){QSaveFile side(QFileInfo(path).absolutePath()+"/"+QFileInfo(path).completeBaseName()+".4dv.json");auto data=source.readAll();if(!side.open(QIODevice::WriteOnly)||side.write(data)!=data.size()||!side.commit())return "PLY 已导出，但播放元数据写入失败。";}return {};}catch(const std::exception &e){return QString::fromUtf8(e.what());}}));
 }
 void MainWindow::runSmokeTest(QString dir) {
     smokeDirectory=dir;if(loading)return;smokeDirectory.clear();QDir().mkpath(dir);

@@ -1,14 +1,14 @@
 #pragma once
-#include "model.h"
+#include "shbake.h"
 #include <array>
 
 // Research fitting path, shared with full-asset rendered validation tools.
 namespace sl::experiment {
-using Basis = std::array<double,16>;
-using Coefficients = std::array<std::array<double,3>,16>;
-Basis basis(QVector3D direction);
-QVector3D color(const Coefficients &, const Basis &, bool nonnegative=false);
-std::vector<Basis> directions(int count, double phase=0);
+using sh::Basis;
+using sh::Coefficients;
+using sh::basis;
+using sh::color;
+using sh::directions;
 struct Trajectory {
     QVector3D position, velocity;
     float centerTime=0, sigma=1, opacity=1;
@@ -42,8 +42,7 @@ public:
     Coefficients fitLifetime(const Coefficients &,const Document &,const std::vector<TemporalSample> &,
                              bool nonnegative=false) const;
 private:
-    std::vector<Basis> samples_;
-    std::array<std::vector<double>,16> inverse_;
+    sh::Projection projection_;
 };
 struct Error {
     double squared=0, maximum=0;

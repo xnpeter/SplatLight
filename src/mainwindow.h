@@ -101,6 +101,6 @@ private:
     std::vector<QJsonObject> history;
     std::vector<QAction*> nodeActions;
     int historyIndex=0;
-    bool updating=false,dirty=false,loading=false;
+    bool updating=false,dirty=false,loading=false,exporting=false;
     QString projectPath,smokeDirectory;
 };
