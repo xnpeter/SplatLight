@@ -238,7 +238,7 @@ void MainWindow::buildUi() {
     auto windowBody=new QHBoxLayout;windowBody->setContentsMargins(0,0,0,0);windowBody->setSpacing(0);wl->addLayout(windowBody,1);
     windowList=new QFrame;windowList->setObjectName("windowList");auto listLayout=new QVBoxLayout(windowList);listLayout->setContentsMargins(0,0,0,0);listLayout->setSpacing(0);
     auto listTools=new QWidget;auto listToolsLayout=new QHBoxLayout(listTools);listToolsLayout->setContentsMargins(10,2,10,2);listToolsLayout->addWidget(caption("Windows"),1);
-    mask=iconToggle(2,"Highlight 选中 Window 的遮罩  Shift+H");guides=iconToggle(3,"On-screen controls 视口控制器");for(auto b:{mask,guides})listToolsLayout->addWidget(b);listLayout->addWidget(listTools);
+    mask=iconToggle(2,"Highlight 当前节点选区 / Window 遮罩  Shift+H");guides=iconToggle(3,"On-screen controls 视口控制器");for(auto b:{mask,guides})listToolsLayout->addWidget(b);listLayout->addWidget(listTools);
     auto scroll=new QScrollArea;scroll->setWidgetResizable(true);scroll->setFrameShape(QFrame::NoFrame);auto rows=new QWidget;auto rowsLayout=new QVBoxLayout(rows);rowsLayout->setContentsMargins(0,0,0,0);rowsLayout->setSpacing(0);
     for(int i=0;i<sl::MaxWindows;++i){
         auto row=new QFrame;row->setFixedHeight(49);windowRows[i]=row;auto layout=new QHBoxLayout(row);layout->setContentsMargins(7,3,7,3);layout->setSpacing(6);
@@ -249,7 +249,7 @@ void MainWindow::buildUi() {
         connect(invert,&QAbstractButton::toggled,this,[this,i](bool on){if(updating||i>=node().windowCount())return;flushHistory();auto &w=i==0?node().window:node().extraWindows[i-1].window;w.inverted=on;edited();flushHistory();refresh();});
     }
     rowsLayout->addStretch();scroll->setWidget(rows);listLayout->addWidget(scroll,1);windowBody->addWidget(windowList,5);
-    connect(mask,&QAbstractButton::toggled,this,[this](bool x){if(!updating){doc.mask=x;view->invalidate();}});connect(guides,&QAbstractButton::toggled,this,[this](bool x){if(!updating){doc.guides=x;view->invalidate();}});
+    connect(mask,&QAbstractButton::toggled,this,[this](bool x){if(!updating){doc.mask=x;refreshSelection();view->invalidate();}});connect(guides,&QAbstractButton::toggled,this,[this](bool x){if(!updating){doc.guides=x;view->invalidate();}});
     connect(place,&QPushButton::clicked,this,[this]{node().activeWindow()=node().windowAt(doc.time);auto &w=node().activeWindow();w.center=view->camera.target;float r=(view->camera.eye-view->camera.target).length()*.18f;w.radius={r,r,r};w.enabled=true;recordWindowEdit();});
     windowParams=new QWidget;auto coords=new QGridLayout(windowParams);coords->setContentsMargins(14,8,14,8);coords->setHorizontalSpacing(6);coords->setVerticalSpacing(6);coords->addWidget(sectionTitle("Transform"),0,0,1,6);
     auto windowTransaction=[this](ParameterControl *control){
@@ -563,7 +563,7 @@ void MainWindow::setTime(float t){if(!view->scene)return;if(tracking&&(view->doc
 }
 void MainWindow::setPlaying(bool b){if(b && (!view->scene || view->scene->duration<=0 || loading || tracking))return;if(b){playStart=doc.time;playbackClock.restart();playback.start();}else playback.stop();playButton->setText(b?"Ⅱ":"▶");}
 void MainWindow::updateTitle(){auto title=projectPath.isEmpty()?"Untitled":QFileInfo(projectPath).completeBaseName();setWindowTitle(QString("SplatLight%1 — %2").arg(dirty?" *":"").arg(title));projectLabel->setText(title+(dirty?"  •":""));}
-void MainWindow::applyScene(std::shared_ptr<sl::Scene> s){++revision;++trackingSession;if(trackCancel)trackCancel->store(true);trackCancel.reset();tracking=false;view->document=&doc;trackerGraph->document=&doc;view->windowEditingEnabled=true;trackerGraph->tracking=false;doc=sl::Document{};view->setScene(s);analysisPath.clear();view->maxSigma=.06f;{QSignalBlocker block(screenLimit);screenLimit->setValue(6);}graph->resetLayout();projectPath.clear();dirty=false;history={doc.json()};historyIndex=0;historyTimer.stop();assetLabel->setText(s->path.isEmpty()?"DEMO / RGB COLOR FIELD":QFileInfo(s->path).fileName());setTime(0);refresh();}
+void MainWindow::applyScene(std::shared_ptr<sl::Scene> s){++revision;++trackingSession;if(trackCancel)trackCancel->store(true);trackCancel.reset();tracking=false;view->document=&doc;trackerGraph->document=&doc;view->windowEditingEnabled=true;trackerGraph->tracking=false;doc=sl::Document{};view->setScene(s);analysisPath.clear();analysisLoading=false;analysisError.clear();view->maxSigma=.06f;{QSignalBlocker block(screenLimit);screenLimit->setValue(6);}graph->resetLayout();projectPath.clear();dirty=false;history={doc.json()};historyIndex=0;historyTimer.stop();assetLabel->setText(s->path.isEmpty()?"DEMO / RGB COLOR FIELD":QFileInfo(s->path).fileName());setTime(0);refresh();}
 void MainWindow::openAsset(QString path) {
     if(path.endsWith(".splatlight",Qt::CaseInsensitive)){loadProject(path);return;}
     loadScene(std::move(path));
@@ -577,8 +577,15 @@ void MainWindow::loadScene(QString path, std::optional<sl::Project> project, QSt
         loading=false;try {auto s=watcher->result();
             if(project)for(auto &saved:project->selections)if(saved.assetHash!=s->assetHash||!saved.weights||saved.weights->size()!=s->splats.size())throw std::runtime_error("工程内选区与原始素材不匹配（SHA-256 或高斯数量）。");
             applyScene(s);
-            if(project){view->scene->savedSelections=project->selections;doc=project->document;view->camera=project->camera;view->maxSigma=project->maxSigma;{QSignalBlocker block(screenLimit);screenLimit->setValue(project->maxSigma*100);}projectPath=projectFile;history={doc.json()};historyIndex=0;setTime(doc.time);refresh();if(!project->analysisPath.isEmpty())loadFeatures(project->analysisPath,false);}
+            if(project){view->scene->savedSelections=project->selections;doc=project->document;view->camera=project->camera;view->maxSigma=project->maxSigma;{QSignalBlocker block(screenLimit);screenLimit->setValue(project->maxSigma*100);}projectPath=projectFile;history={doc.json()};historyIndex=0;setTime(doc.time);refresh();}
             statusLabel->setText(QString("载入 %1 个高斯 · %2 fps · %3 s%4 · SH%5").arg(QLocale().toString(qint64(s->splats.size()))).arg(s->fps).arg(s->duration,0,'f',2).arg(s->rejected?QString(" · 已隔离 %1 个无效记录").arg(s->rejected):"").arg(s->shDegree));
+            // Plain PLY opens must restore analysis too, not only saved projects.
+            QString features=project?project->analysisPath:QString();
+            if(features.isEmpty()||!QFileInfo::exists(features)){
+                for(auto candidate:{s->path+".slfeatures",QFileInfo(s->path).absolutePath()+"/"+QFileInfo(s->path).completeBaseName()+".slfeatures"})
+                    if(QFileInfo::exists(candidate)){features=candidate;break;}
+            }
+            if(!features.isEmpty())loadFeatures(features,false);
             if(!smokeDirectory.isEmpty())runSmokeTest(smokeDirectory);
         }catch(const std::exception &e){statusLabel->setText("载入失败");if(!smokeDirectory.isEmpty()){qCritical("%s",e.what());qApp->exit(1);}else QMessageBox::critical(this,"无法载入",QString::fromUtf8(e.what()));}
         watcher->deleteLater();

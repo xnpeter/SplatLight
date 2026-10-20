@@ -31,7 +31,9 @@ private:
     void pickSelection(quint32 gaussian,int mode);
     void strokeSelection(const std::vector<quint32> &,int mode,const QJsonObject &stroke);
     void analyzeSelection();
-    QString analysisPath;
+    QString analysisPath,analysisError;
+    bool analysisLoading=false;
+    QPushButton *selectionAdd=nullptr,*selectionSubtract=nullptr,*selectionHighlight=nullptr;
     QProcess *analysisProcess=nullptr;
     QPushButton *analyzeButton=nullptr,*cancelAnalysisButton=nullptr;
     QLabel *selectionLabel=nullptr;

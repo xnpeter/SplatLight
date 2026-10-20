@@ -208,7 +208,7 @@ void Viewport::updateSelections(){
     connect(watcher,&QFutureWatcher<Result>::finished,this,[this,watcher,key,cancel,queryTimer]{
         auto result=watcher->result();watcher->deleteLater();if(cancel->load()||key!=requestedSelectionKey)return;
         setProperty("selectionQueryMs",queryTimer.elapsed());selectionKey=key;selectionData=std::move(result.data);selectionSlots=result.mapping;selectionDirty=true;
-        emit selectionStatus(result.error.isEmpty()?"选区已更新":result.error);invalidate();
+        if(!result.error.isEmpty()||std::any_of(selectionSlots.begin(),selectionSlots.end(),[](int slot){return slot>=0;}))emit selectionStatus(result.error.isEmpty()?"选区已更新":result.error);invalidate();
     });
     watcher->setFuture(QtConcurrent::run([selectionScene,nodes,count,cancel]{
         Result r;r.mapping.fill(-2);int slot=0;

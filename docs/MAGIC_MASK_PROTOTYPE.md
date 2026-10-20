@@ -165,4 +165,8 @@ build/app/SplatLight.app/Contents/MacOS/SplatLight \
 
 ### 优化布局的严格分析转接
 
-普通启动器打开的是 `_opt.ply`，与示例分析的原始 PLY 顺序／数量不同，不能直接复用原分析。`tools/magic_mask/rebind_layout.py` 支持完整顶点记录逐字节相同的子集／排列，拒绝修改过的顶点和歧义重复记录；输出新身份与目标文件 SHA-256，记录来源。不是最近邻或位置近似匹配。本机已为 `cook_spinach_web_sh0_2m_opt.ply` 生成同名 `.ply.slfeatures` 并在当前用户窗口导入。通用的自动分析／缓存发现流程仍未实现。
+普通启动器打开的是 `_opt.ply`，与示例分析的原始 PLY 顺序／数量不同，不能直接复用原分析。`tools/magic_mask/rebind_layout.py` 支持完整顶点记录逐字节相同的子集／排列，拒绝修改过的顶点和歧义重复记录；输出新身份与目标文件 SHA-256，记录来源。不是最近邻或位置近似匹配。本机已为 `cook_spinach_web_sh0_2m_opt.ply` 生成同名 `.ply.slfeatures` 并在当前用户窗口导入。现在打开 PLY 或缺少分析引用的工程，会自动发现同目录的 `素材.ply.slfeatures` 或 `素材.slfeatures`，通过原有 SHA-256 等校验后加载。新的素材自动生成分析流程仍未实现。
+
+### 触控板点选与就绪状态修复
+
+触控板单击（按下后松开）和鼠标单击走同一条选取路径，无需拖动。已有分析随单独打开 PLY 自动加载，载入中／缺失／失败在面板显示，未就绪时画笔按钮禁用。选区叠加按钮显示当前开关，与 Shift+H 和 Window 面板同步；成功点选保持原型自动开启叠加的行为，因此再按一次 Shift+H 会关闭。`artifacts/magic-mask/autoload-ui/selection-ui.json` 验证优化后 1,802,399 个高斯的自动加载、物理单击、笔画、叠加按钮与 Shift+H 均通过。

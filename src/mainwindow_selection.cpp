@@ -18,6 +18,7 @@
 #include <QProcess>
 #include <QJsonDocument>
 #include <QSaveFile>
+#include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QDir>
 void MainWindow::buildSelectionUi(){
@@ -27,10 +28,10 @@ void MainWindow::buildSelectionUi(){
     cancelAnalysisButton=new QPushButton("停止分析");cancelAnalysisButton->setVisible(false);row->addWidget(cancelAnalysisButton);connect(cancelAnalysisButton,&QPushButton::clicked,this,[this]{if(analysisProcess)analysisProcess->kill();});
     auto tools=new QHBoxLayout;
     auto group=new QButtonGroup(this);group->setExclusive(true);
-    for(int mode:{1,2}){auto button=new QPushButton;button->setText(mode==1?"＋ 加选笔":"− 减选笔");button->setObjectName(mode==1?"selectionAdd":"selectionSubtract");button->setCheckable(true);button->setChecked(mode==1);button->setMinimumHeight(32);button->setStyleSheet(mode==1?"QPushButton {border:1px solid #50535b;padding:4px 12px;} QPushButton:checked {color:#95ffd0;background:#244739;border-color:#71efaf;}":"QPushButton {border:1px solid #50535b;padding:4px 12px;} QPushButton:checked {color:#ffb6c0;background:#512d36;border-color:#ff6378;}");button->setToolTip(mode==1?"在主体上单击或画一笔，创建／补充选区":"在误选区域上单击或画一笔，移出选区");group->addButton(button,mode);tools->addWidget(button);}
+    for(int mode:{1,2}){auto button=new QPushButton;if(mode==1)selectionAdd=button;else selectionSubtract=button;button->setText(mode==1?"＋ 加选笔":"− 减选笔");button->setObjectName(mode==1?"selectionAdd":"selectionSubtract");button->setCheckable(true);button->setChecked(mode==1);button->setMinimumHeight(32);button->setStyleSheet(mode==1?"QPushButton {border:1px solid #50535b;padding:4px 12px;} QPushButton:checked {color:#95ffd0;background:#244739;border-color:#71efaf;}":"QPushButton {border:1px solid #50535b;padding:4px 12px;} QPushButton:checked {color:#ffb6c0;background:#512d36;border-color:#ff6378;}");button->setToolTip(mode==1?"在主体上单击或画一笔，创建／补充选区":"在误选区域上单击或画一笔，移出选区");group->addButton(button,mode);tools->addWidget(button);}
     connect(group,&QButtonGroup::idClicked,this,[this](int mode){selectionMode=mode;view->selectionTool=paletteStack->currentIndex()==3?mode:-1;});
     auto overlayButton=new QCheckBox("显示笔画");overlayButton->setChecked(true);tools->addWidget(overlayButton);connect(overlayButton,&QCheckBox::toggled,this,[this](bool on){view->showSelectionStrokes=on;view->invalidate();});
-    auto highlight=new QPushButton("选区叠加  ⇧H");tools->addWidget(highlight);connect(highlight,&QPushButton::clicked,this,[this]{doc.mask=!doc.mask;edited();refresh();});
+    selectionHighlight=new QPushButton("选区叠加  ⇧H");selectionHighlight->setCheckable(true);tools->addWidget(selectionHighlight);connect(selectionHighlight,&QPushButton::toggled,this,[this](bool on){if(!updating)mask->setChecked(on);});
     tools->addStretch();layout->addLayout(tools);
     auto clear=new QPushButton("清除选区");tools->insertWidget(4,clear);row->addStretch();
     auto preparation=new QWidget;preparation->setLayout(row);preparation->setVisible(false);
@@ -60,13 +61,16 @@ void MainWindow::refreshSelection(){
     for(auto id:n.alphaInputs)for(size_t i=0;i<doc.nodes.size();i++)if(doc.nodes[i].id==id)alphaInputList->addItem(QString("%1 · %2").arg(i+1).arg(doc.nodes[i].name));
     auto s=n.selection.value_or(sl::SmartSelection{});selectionThreshold->setValue(s.threshold);selectionSoftness->setValue(s.softness);selectionScale->setValue(s.scale);
     for(auto spin:{selectionThreshold,selectionSoftness,selectionScale})spin->setEnabled(n.selection.has_value()&&view->scene&&view->scene->features&&view->scene->features->id==s.featureId);
-    auto field=view->scene?view->scene->features:nullptr;selectionScale->setEnabled(n.selection.has_value()&&field&&field->id==s.featureId&&field->gateCount>0);
-    selectionLabel->setText(field?QString("%1 · %2 个高斯 · %3 维 · 当前节点 %4 个提示").arg(field->method).arg(field->count).arg(field->dimensions).arg(s.prompts.size()):(view->scene&&!view->scene->savedSelections.empty()?"使用工程内保存的选区。继续画笔或调整相似度需要载入原分析。":"尚无选区。首次使用请准备素材分析，再用加选笔在主体上单击或画一笔。"));
+    auto field=view->scene?view->scene->features:nullptr;selectionAdd->setEnabled(bool(field));selectionSubtract->setEnabled(bool(field));
+    {QSignalBlocker block(selectionHighlight);selectionHighlight->setChecked(doc.mask);}
+    selectionLabel->setStyleSheet(field?"":"color:#efb45e;font-weight:600;");
+    selectionScale->setEnabled(n.selection.has_value()&&field&&field->id==s.featureId&&field->gateCount>0);
+    selectionLabel->setText(analysisLoading?QString("正在自动载入素材分析，完成后即可点选…"):!analysisError.isEmpty()?QString("素材分析未就绪：%1").arg(analysisError):field?QString("%1 · %2 个高斯 · %3 维 · 当前节点 %4 个提示").arg(field->method).arg(field->count).arg(field->dimensions).arg(s.prompts.size()):(view->scene&&!view->scene->savedSelections.empty()?"使用工程内保存的选区。继续画笔或调整相似度需要载入原分析。":"当前素材尚未准备分析，暂时不能点选。请展开「素材分析」准备或导入；Shift+H 仅切换显示。"));
 }
 void MainWindow::loadFeatures(QString path,bool authored){
-    if(!view->scene||tracking)return;auto scene=view->scene;scene->features.reset();view->invalidate();analysisPath=QFileInfo(path).absoluteFilePath();auto requested=analysisPath;if(authored)dirty=true;refresh();
+    if(!view->scene||tracking)return;auto scene=view->scene;scene->features.reset();analysisLoading=true;analysisError.clear();view->invalidate();analysisPath=QFileInfo(path).absoluteFilePath();auto requested=analysisPath;if(authored)dirty=true;refresh();
     auto watcher=new QFutureWatcher<std::pair<std::shared_ptr<const sl::FeatureField>,QString>>(this);statusLabel->setText("正在校验分析文件…");
-    connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,scene,requested,authored]{auto [field,error]=watcher->result();watcher->deleteLater();if(view->scene!=scene||analysisPath!=requested)return;if(!error.isEmpty()){statusLabel->setText("分析载入失败："+error);return;}scene->features=field;if(authored)dirty=true;refresh();statusLabel->setText("分析已载入，可以点选物体。");});
+    connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,scene,requested,authored]{auto [field,error]=watcher->result();watcher->deleteLater();if(view->scene!=scene||analysisPath!=requested)return;analysisLoading=false;analysisError=error;if(!error.isEmpty()){refresh();statusLabel->setText("分析载入失败："+error);return;}scene->features=field;if(authored)dirty=true;refresh();statusLabel->setText("分析已载入，可以点选物体。");});
     watcher->setFuture(QtConcurrent::run([scene,path]{try{return std::make_pair(sl::FeatureField::load(path,*scene),QString());}catch(const std::exception&e){return std::make_pair(std::shared_ptr<const sl::FeatureField>(),QString::fromUtf8(e.what()));}}));
 }
 void MainWindow::pickSelection(quint32 gaussian,int mode){
@@ -101,6 +105,7 @@ void MainWindow::analyzeSelection(){
 }
 #include <QApplication>
 #include <QMouseEvent>
+#include <QKeyEvent>
 void MainWindow::runSelectionSmokeTest(QString directory){
     QDir().mkpath(directory);auto timer=new QTimer(this);timer->setInterval(500);
     struct State{int stage=0,wait=0;quint32 seed=0;QPointF pixel;QJsonObject report,expected;};auto state=std::make_shared<State>();
@@ -120,6 +125,9 @@ void MainWindow::runSelectionSmokeTest(QString directory){
         }
         case 1:{
             r["physicalClick"]=node().selection.has_value();if(!node().selection){pickSelection(state->seed,0);}else state->seed=node().selection->prompts.front().gaussian;
+            r["highlightSynced"]=doc.mask&&selectionHighlight->isChecked();
+            view->setFocus();QKeyEvent key(QEvent::KeyPress,Qt::Key_H,Qt::ShiftModifier);QApplication::sendEvent(view,&key);QKeyEvent releaseKey(QEvent::KeyRelease,Qt::Key_H,Qt::ShiftModifier);QApplication::sendEvent(view,&releaseKey);
+            r["shiftHToggles"]=!doc.mask&&!selectionHighlight->isChecked();selectionHighlight->click();r["highlightButtonToggles"]=doc.mask&&selectionHighlight->isChecked();
             r["replace"]=node().selection.has_value()&&node().selection->prompts.size()==1;
             auto original=node().json();pickSelection(state->seed,2);r["subtract"]=node().selection&&!node().selection->prompts.front().positive;undo(-1);r["subtractUndo"]=node().json()==original;
             pickSelection(state->seed,1);r["add"]=node().selection&&node().selection->prompts.front().positive;
