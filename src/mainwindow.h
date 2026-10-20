@@ -20,7 +20,7 @@ public:
     MainWindow();
     void openAsset(QString path);
     void runSmokeTest(QString directory);
-    void runSelectionSmokeTest(QString directory);
+    void runSelectionSmokeTest(QString directory,bool automatic=false);
 protected:
     void closeEvent(QCloseEvent *) override;
 private:
@@ -31,7 +31,13 @@ private:
     void pickSelection(quint32 gaussian,int mode);
     void strokeSelection(const std::vector<quint32> &,int mode,const QJsonObject &stroke);
     void analyzeSelection();
-    QString analysisPath,analysisError;
+    void cancelAnalysis();
+    void applyPendingSelections();
+    QString analysisCachePath() const;
+    struct PendingSelection {std::vector<quint32> ids;int mode;QString nodeId;QJsonObject selection,stroke;};
+    std::vector<PendingSelection> pendingSelections;
+    quint64 analysisGeneration=0;
+    QString analysisPath,analysisError,analysisProgress;
     bool analysisLoading=false;
     QPushButton *selectionAdd=nullptr,*selectionSubtract=nullptr,*selectionHighlight=nullptr;
     QProcess *analysisProcess=nullptr;

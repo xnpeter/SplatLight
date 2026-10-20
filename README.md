@@ -11,7 +11,7 @@ Qt 6 / C++20 原生桌面程序。Mac 使用 Metal，Windows 后端选用 Direct
 
 ## Magic Mask 验证分支
 
-新增统一的点选／正负笔画，以及节点蓝色虚线 alpha 连线和布尔运算。静态 3DGS 支持官方 SAGA 特征导入及 SAGA 风格分析原型；FreeTimeGS 使用 Split4D 思路的时序特征原型。离线分析在 CUDA 环境执行，结果可在 Mac 上直接使用。Magic Mask 默认加选笔，支持整笔撤销；实际选区权重与笔画内嵌工程，缺少分析文件也能恢复已保存的选区调色。
+新增统一的点选／正负笔画，以及节点蓝色虚线 alpha 连线和布尔运算。静态 3DGS 支持官方 SAGA 特征导入及 SAGA 风格分析原型；FreeTimeGS 使用 Split4D 思路的时序特征原型。Mac 首次点选会自动在本机 Metal / PyTorch MPS 上分析；无需手动准备特征、选择 Python 或连接服务器。首次使用自动安装隔离环境并下载 SAM 2.1 Small，素材不上传。Magic Mask 默认加选笔，支持整笔撤销；实际选区权重与笔画内嵌工程，缺少分析文件也能恢复已保存的选区调色。
 
 本工作区可双击 `验证 Magic Mask.command` 打开动态示例；命令行传入 `static` 打开静态示例。
 

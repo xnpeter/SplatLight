@@ -36,6 +36,7 @@ public:
             auto draw=[&](const QPolygonF &points,bool positive){if(points.empty())return;p.setBrush(Qt::NoBrush);p.setPen(QPen(QColor(0,0,0,190),5,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));if(points.size()>1)p.drawPolyline(points);p.drawEllipse(points.front(),5,5);p.setPen(QPen(positive?QColor("#71efaf"):QColor("#ff6378"),3,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));if(points.size()>1)p.drawPolyline(points);p.drawEllipse(points.front(),5,5);p.drawText(points.front()+QPointF(8,-7),positive?"+":"−");};
             if(d.selected>=0&&d.selected<int(d.nodes.size())){auto &s=d.nodes[d.selected].selection;if(s)for(auto v:s->strokes){auto stroke=v.toObject();if(stroke["camera"].toObject()!=view->camera.json()||std::abs(stroke["time"].toDouble()-d.time)>.001)continue;QPolygonF points;for(auto v:stroke["points"].toArray()){auto xy=v.toArray();points.append({xy[0].toDouble()*width(),xy[1].toDouble()*height()});}draw(points,stroke["positive"].toBool());}}
             if(view->drawingSelection)draw(view->strokePath,view->strokeMode!=2);
+            for(auto value:view->pendingSelectionStrokes){auto stroke=value.toObject();if(d.selected<0||stroke["node"].toString()!=d.nodes[d.selected].id||stroke["camera"].toObject()!=view->camera.json()||std::abs(stroke["time"].toDouble()-d.time)>.001)continue;QPolygonF points;for(auto value:stroke["points"].toArray()){auto xy=value.toArray();points.append({xy[0].toDouble()*width(),xy[1].toDouble()*height()});}draw(points,stroke["positive"].toBool());}
         }
         if(!d.guides || d.selected<0 || d.selected>=int(d.nodes.size()))return;
         const auto &node=d.nodes[d.selected];
@@ -386,7 +387,6 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
     setFocus();lastMouse=e->pos();draggingWindow=false;
     if(selectionTool>=0&&e->button()==Qt::LeftButton&&scene&&document){
         if(selectionInputPending){emit selectionStatus("正在处理上一笔，请稍候…");e->accept();return;}
-        if(!scene->features){emit selectionStatus("请先准备或导入素材分析；工程内已保存的选区仍可使用。");e->accept();return;}
         if(selectionStrokeStarted)selectionStrokeStarted();
         drawingSelection=true;strokeMode=selectionTool;if(e->modifiers()&(Qt::ControlModifier|Qt::MetaModifier))strokeMode=2;else if(e->modifiers()&Qt::ShiftModifier)strokeMode=1;
         strokeNode=document->selected;strokeNodeId=document->nodes[strokeNode].id;strokeCamera=camera.json();strokeTime=document->time;

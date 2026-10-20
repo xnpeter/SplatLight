@@ -563,7 +563,7 @@ void MainWindow::setTime(float t){if(!view->scene)return;if(tracking&&(view->doc
 }
 void MainWindow::setPlaying(bool b){if(b && (!view->scene || view->scene->duration<=0 || loading || tracking))return;if(b){playStart=doc.time;playbackClock.restart();playback.start();}else playback.stop();playButton->setText(b?"Ⅱ":"▶");}
 void MainWindow::updateTitle(){auto title=projectPath.isEmpty()?"Untitled":QFileInfo(projectPath).completeBaseName();setWindowTitle(QString("SplatLight%1 — %2").arg(dirty?" *":"").arg(title));projectLabel->setText(title+(dirty?"  •":""));}
-void MainWindow::applyScene(std::shared_ptr<sl::Scene> s){++revision;++trackingSession;if(trackCancel)trackCancel->store(true);trackCancel.reset();tracking=false;view->document=&doc;trackerGraph->document=&doc;view->windowEditingEnabled=true;trackerGraph->tracking=false;doc=sl::Document{};view->setScene(s);analysisPath.clear();analysisLoading=false;analysisError.clear();view->maxSigma=.06f;{QSignalBlocker block(screenLimit);screenLimit->setValue(6);}graph->resetLayout();projectPath.clear();dirty=false;history={doc.json()};historyIndex=0;historyTimer.stop();assetLabel->setText(s->path.isEmpty()?"DEMO / RGB COLOR FIELD":QFileInfo(s->path).fileName());setTime(0);refresh();}
+void MainWindow::applyScene(std::shared_ptr<sl::Scene> s){cancelAnalysis();++revision;++trackingSession;if(trackCancel)trackCancel->store(true);trackCancel.reset();tracking=false;view->document=&doc;trackerGraph->document=&doc;view->windowEditingEnabled=true;trackerGraph->tracking=false;doc=sl::Document{};view->setScene(s);analysisPath.clear();analysisLoading=false;analysisError.clear();view->maxSigma=.06f;{QSignalBlocker block(screenLimit);screenLimit->setValue(6);}graph->resetLayout();projectPath.clear();dirty=false;history={doc.json()};historyIndex=0;historyTimer.stop();assetLabel->setText(s->path.isEmpty()?"DEMO / RGB COLOR FIELD":QFileInfo(s->path).fileName());setTime(0);refresh();}
 void MainWindow::openAsset(QString path) {
     if(path.endsWith(".splatlight",Qt::CaseInsensitive)){loadProject(path);return;}
     loadScene(std::move(path));
@@ -582,7 +582,7 @@ void MainWindow::loadScene(QString path, std::optional<sl::Project> project, QSt
             // Plain PLY opens must restore analysis too, not only saved projects.
             QString features=project?project->analysisPath:QString();
             if(features.isEmpty()||!QFileInfo::exists(features)){
-                for(auto candidate:{s->path+".slfeatures",QFileInfo(s->path).absolutePath()+"/"+QFileInfo(s->path).completeBaseName()+".slfeatures"})
+                for(auto candidate:{s->path+".slfeatures",QFileInfo(s->path).absolutePath()+"/"+QFileInfo(s->path).completeBaseName()+".slfeatures",analysisCachePath()})
                     if(QFileInfo::exists(candidate)){features=candidate;break;}
             }
             if(!features.isEmpty())loadFeatures(features,false);
@@ -593,9 +593,9 @@ void MainWindow::loadScene(QString path, std::optional<sl::Project> project, QSt
     watcher->setFuture(QtConcurrent::run([path]{return sl::loadPly(path);}));
 }
 bool MainWindow::confirmDiscard(){if(view->drawingSelection||view->selectionInputPending){statusLabel->setText("正在处理笔画，请稍候再关闭或切换素材。");return false;}if(!dirty)return true;auto answer=QMessageBox::question(this,"保存调色工程？","当前工程有未保存的修改。",QMessageBox::Save|QMessageBox::Discard|QMessageBox::Cancel);if(answer==QMessageBox::Save)return saveProject();return answer==QMessageBox::Discard;}
-void MainWindow::closeEvent(QCloseEvent *e){if(confirmDiscard()){if(trackCancel)trackCancel->store(true);e->accept();}else e->ignore();}
+void MainWindow::closeEvent(QCloseEvent *e){if(confirmDiscard()){cancelAnalysis();if(trackCancel)trackCancel->store(true);e->accept();}else e->ignore();}
 bool MainWindow::saveProject(bool choose) {
-    if(view->drawingSelection||view->selectionInputPending){statusLabel->setText("请等当前笔画处理完成再保存工程。");return false;}
+    if(view->drawingSelection||view->selectionInputPending||!pendingSelections.empty()){statusLabel->setText("请等本机分析与笔画处理完成再保存工程，或取消分析。");return false;}
     if(!view->scene || view->scene->path.isEmpty()){QMessageBox::information(this,"保存工程","请先打开一个实际 PLY 素材。");return false;}
     QString path=projectPath;if(path.isEmpty()||choose)path=QFileDialog::getSaveFileName(this,"保存 SplatLight 工程",projectPath,"SplatLight (*.splatlight)");if(path.isEmpty())return false;if(!path.endsWith(".splatlight"))path+=".splatlight";
     try {sl::Project p{doc,view->camera,view->scene->path,view->maxSigma,analysisPath};p.selections=sl::captureSelections(*view->scene,doc);sl::ProjectCodec::save(path,p);view->scene->savedSelections=p.selections;}

@@ -24,6 +24,7 @@ public:
     sl::Document *document=nullptr;
     bool windowEditingEnabled=true;
     int selectionTool=-1; // -1 navigate, 0 replace, 1 add, 2 subtract
+    QJsonArray pendingSelectionStrokes; // visible while the first local analysis runs
     std::function<void()> selectionStrokeStarted;
     std::function<void(const std::vector<quint32> &,int,const QJsonObject &)> selectionStrokeFinished;
     void cancelSelectionStroke();

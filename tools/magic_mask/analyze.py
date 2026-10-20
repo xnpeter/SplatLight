@@ -67,12 +67,19 @@ def main():
     p.add_argument('--bridge-radius', type=float, default=.1); p.add_argument('--bridge-weight', type=float, default=.1)
     p.add_argument('--mask-cache', help='Reuse masks only if exact analysis manifest matches')
     p.add_argument('--device', default='cuda'); p.add_argument('--points-per-side', type=int, default=16)
+    p.add_argument('--prompt-time', type=float, help='Include the first stroke timestamp in dynamic analysis')
+    p.add_argument('--prompt-points', help='JSON normalized points from the first stroke')
     a = p.parse_args()
     if a.steps < 1 or a.width < 64 or a.frames < 1 or a.views < 1:
         p.error('steps, frames, views must be positive; width >=64')
     import torch
     import torch.nn.functional as F
-    from gsplat import rasterization
+    if a.device == 'mps':
+        from metal_renderer import MetalView
+        from functools import lru_cache
+        if not torch.backends.mps.is_available():raise RuntimeError('本机 Metal / MPS 不可用')
+    else:
+        from gsplat import rasterization
     from PIL import Image
     torch.set_num_threads(4); torch.manual_seed(a.seed); np.random.seed(a.seed)
     started = time.time(); device = torch.device(a.device)
@@ -103,11 +110,16 @@ def main():
     if dynamic and end is None:
         raise ValueError('Supply --end or clip_seconds metadata; do not infer clip range from Gaussian lifetimes')
     times = np.linspace(a.start, end, a.frames).tolist() if dynamic else [0.]
+    if dynamic and a.prompt_time is not None:times=sorted(set(times+[float(np.clip(a.prompt_time,a.start,end))]))
     if dynamic and (end <= a.start or a.frames < 2):
         raise ValueError('Dynamic analysis needs at least two timestamps and end > start')
     height = round(a.width*9/16); focal = height*.5/math.tan(math.radians(camera['fov']*.5))
     intrinsic = torch.tensor([[focal,0,a.width/2],[0,focal,height/2],[0,0,1]], device=device)[None]
     angles = np.linspace(-.18,.18,a.views) if a.views>1 else [0.]
+    prompt_pixels=[]
+    for x,y in json.loads(a.prompt_points or '[]'):
+        if not (math.isfinite(x) and math.isfinite(y)):raise ValueError('Invalid prompt pixel')
+        prompt_pixels.append(min(height-1,max(0,int(y*height)))*a.width+min(a.width-1,max(0,int(x*a.width))))
     views = [torch.tensor(camera_matrix(camera,float(angle)),device=device)[None] for angle in angles]
     tensor = lambda v: torch.as_tensor(np.array(v), device=device, dtype=torch.float32)
     X,S,Q,O,C,T,TS,M = map(tensor,(xyz,scales,quats,opacity,rgb,center,sigma,motion))
@@ -119,16 +131,23 @@ def main():
         rest = tensor(stack(sh_names)).reshape(-1,3,15).transpose(1,2)
         C = torch.cat((dc[:,None,:],rest),dim=1)
     # No geometry parameters in optimizer. No densification, sorting or pruning.
-    def render(t, view, colors, depth=False):
+    def render(t, view, colors, depth=False, pixels=None):
         dt = t-T; alpha = O*torch.exp(-.5*(dt/TS)**2)
         return rasterization(X+M*dt[:,None],Q,S,alpha,colors,views[view],intrinsic,
                              a.width,height,near_plane=.05,packed=True,
                              render_mode='RGB+ED' if depth else 'RGB',sh_degree=3 if colors.ndim==3 else None)
+    if a.device == 'mps':
+        @lru_cache(maxsize=3)
+        def metal_view(t,view):
+            dt=t-T
+            return MetalView(X+M*dt[:,None],Q,S,O*torch.exp(-.5*(dt/TS)**2),views[view][0],intrinsic[0],a.width,height)
+        def render(t,view,colors,depth=False,pixels=None):
+            return metal_view(t,view).render(colors,pixels=pixels,depth=depth)
     cache = Path(a.mask_cache or (a.output+'.cache')); cache.mkdir(parents=True,exist_ok=True)
     manifest = dict(asset_sha256=sha256(a.ply),camera=camera,width=a.width,height=height,
                     times=times,angles=list(map(float,angles)),sam_kind=a.sam_kind,
                     checkpoint_sha256=sha256(a.sam_checkpoint) if a.sam_checkpoint else None,
-                    points_per_side=a.points_per_side,version=1)
+                    points_per_side=a.points_per_side,renderer='metal-v1' if a.device=='mps' else 'gsplat',version=2)
     manifest_path = cache/'manifest.json'
     if manifest_path.exists() and json.loads(manifest_path.read_text()) != manifest:
         raise ValueError('Mask cache manifest differs; choose a new cache directory')
@@ -145,8 +164,8 @@ def main():
                     if a.sam_kind == 'sam2':
                         from sam2.build_sam import build_sam2
                         from sam2.automatic_mask_generator import SAM2AutomaticMaskGenerator
-                        model = build_sam2(a.sam2_config,a.sam_checkpoint,device=device)
-                        generator = SAM2AutomaticMaskGenerator(model,points_per_side=a.points_per_side,pred_iou_thresh=.75,stability_score_thresh=.88)
+                        model = build_sam2(a.sam2_config,a.sam_checkpoint,device=device,apply_postprocessing=False)
+                        generator = SAM2AutomaticMaskGenerator(model,points_per_side=a.points_per_side,points_per_batch=16,pred_iou_thresh=.75,stability_score_thresh=.88)
                     else:
                         from segment_anything import sam_model_registry,SamAutomaticMaskGenerator
                         model = sam_model_registry['vit_b'](checkpoint=a.sam_checkpoint).to(device)
@@ -173,7 +192,8 @@ def main():
             samples.append((t,view,path))
     del generator
     if 'model' in locals(): del model
-    torch.cuda.empty_cache()
+    if device.type=='mps':torch.mps.empty_cache()
+    elif device.type=='cuda':torch.cuda.empty_cache()
     features = torch.nn.Parameter(torch.randn(len(source),32,device=device)*.01)
     gate = torch.nn.Sequential(torch.nn.Linear(1,32),torch.nn.Sigmoid()).to(device)
     optimizer = torch.optim.Adam([features]+(list(gate.parameters()) if not dynamic else []),lr=a.lr)
@@ -208,13 +228,23 @@ def main():
         for j in eligible[np.argsort(-sizes[eligible])]:labels[masks[j]]=j
         valid=np.flatnonzero(labels.ravel()>=0)
         pixels=rng.choice(valid,size=min(384,len(valid)),replace=False)
+        if prompt_pixels and abs(float(angles[view]))<1e-5 and (not dynamic or abs(t-(a.prompt_time or 0))<1e-5):
+            # Revisit the actual first stroke, rather than relying on random samples
+            # to happen to supervise the Gaussian selected by the desktop picker.
+            extra=np.array([i for i in prompt_pixels if labels.ravel()[i]>=0],dtype=np.int64)
+            pixels=np.unique(np.concatenate((pixels,extra)))
         target=torch.as_tensor(labels.ravel()[pixels],device=device)
         normed=F.normalize(features,dim=-1)
         if neighbours is not None:
             neighbour=neighbours[:,step%neighbours.shape[1]]
             normed=(normed+normed[neighbour])*.5
-        image,alpha,_=render(t,view,normed)
-        selected=image[0].reshape(-1,32)[torch.as_tensor(pixels,device=device)]
+        if device.type=='mps':
+            image,alpha,_=render(t,view,normed,pixels=pixels)
+            rendered=image[0]
+        else:
+            image,alpha,_=render(t,view,normed)
+            rendered=image[0].reshape(-1,32)[torch.as_tensor(pixels,device=device)]
+        selected=rendered
         if not dynamic:selected=selected*gate(torch.tensor([[quantile]],device=device))
         selected=F.normalize(selected,dim=-1)
         similarity=selected@selected.T
@@ -225,7 +255,6 @@ def main():
         if positive.any():loss=loss+(1-similarity[positive]).mean()
         if negative.any():loss=loss+similarity[negative].relu().mean()
         # Norm regularization prevents transparency mixtures from hiding disagreement.
-        rendered=image[0].reshape(-1,32)[torch.as_tensor(pixels,device=device)]
         loss=loss+.05*(1-rendered.norm(dim=-1)).square().mean()
         if len(links) and a.bridge_weight:
             pair=links[torch.randint(len(links),(min(8192,len(links)),),device=device)]
@@ -244,9 +273,10 @@ def main():
         if neighbours is not None:values=values[neighbours].mean(1)
         gates=gate(torch.linspace(0,1,129,device=device)[:,None]).cpu().numpy() if not dynamic else None
         header=write_field(a.output,a.ply,values.cpu().numpy(),support.float().cpu().numpy(),gates,
-            method='Split4D-inspired prototype' if dynamic else 'SAGA-style gsplat prototype',
+            method=('Split4D-inspired' if dynamic else 'SAGA-style')+' '+('Metal' if device.type=='mps' else 'gsplat')+' prototype',
             implementation='splatlight-feature-v1',seed=a.seed,steps=a.steps,mask_manifest=manifest,
             arguments=vars(a),torch_version=torch.__version__,cuda_version=torch.version.cuda,
+            metal_projection_commit='84e8c3a433f71c107e9387d3f72a765436c11f6e' if device.type=='mps' else None,
             bridge_count=len(links),bridge_weight=a.bridge_weight,geometry_frozen=True,
             omissions=['DINOv2 warmup','paper sampling/loss parity','SAM video identity propagation'],
             history=history,seconds=time.time()-started)
