@@ -30,6 +30,19 @@ int main(int argc,char**argv){QCoreApplication app(argc,argv);try{
     QJsonObject h{{"id","field"},{"asset_sha256","known"},{"count",4},{"dimensions",3},{"dynamic",false},{"gate_count",0},{"method","fixture"}};
     auto path=tmp.path()+"/field.slfeatures";QFile out(path);out.open(QIODevice::WriteOnly);auto header=QJsonDocument(h).toJson();out.write("SLFEAT01",8);quint32 size=qToLittleEndian(quint32(header.size()));out.write(reinterpret_cast<const char*>(&size),4);out.write(header);out.write(reinterpret_cast<const char*>(f.features.data()),48);out.write(reinterpret_cast<const char*>(f.support.data()),16);out.close();
     auto loaded=sl::FeatureField::load(path,scene);check(loaded->features==f.features,"binary field import");scene.assetHash="wrong";rejects([&]{sl::FeatureField::load(path,scene);});scene.assetHash="known";out.open(QIODevice::Append);out.write("x");out.close();rejects([&]{sl::FeatureField::load(path,scene);});
+    // Embedded float32 masks survive absent features and retain exact soft weights.
+    scene.features=std::make_shared<sl::FeatureField>(f);s.scale=0;s.prompts={{0,true,0}};d.nodes[1].selection=s;d.nodes[2].selection=s;
+    p.document=d;p.selections=sl::captureSelections(scene,d);check(p.selections.size()==1,"duplicate mask results stored once");
+    auto savedBytes=sl::ProjectCodec::encode(p,tmp.path()+"/embedded.splatlight");auto embedded=sl::ProjectCodec::decode(savedBytes,tmp.path()+"/embedded.splatlight");
+    auto expected=scene.features->query(s);scene.features.reset();scene.savedSelections=embedded.selections;
+    check(sl::resolveSelection(scene,s)==expected,"embedded result works without analysis");
+    auto soft=embedded.selections[0];soft.weights=std::make_shared<const std::vector<float>>(std::initializer_list<float>{0,.1234567f,.99999f,1});
+    check(*sl::SelectionResult::fromJson(soft.json()).weights==*soft.weights,"soft mask exact float roundtrip");
+    auto badMask=soft.json();badMask["count"]=5;rejects([&]{sl::SelectionResult::fromJson(badMask);});badMask=soft.json();badMask["data"]="broken";rejects([&]{sl::SelectionResult::fromJson(badMask);});
+    scene.assetHash="other";rejects([&]{sl::resolveSelection(scene,s);});scene.assetHash="known";
+    auto changed=s;changed.threshold+=.1;rejects([&]{sl::resolveSelection(scene,changed);});
+    auto stroke=QJsonObject{{"camera",scene.camera.json()},{"time",0},{"positive",true},{"points",QJsonArray{QJsonArray{.1,.2},QJsonArray{.3,.4}}}};
+    s.strokes.append(stroke);check(sl::SmartSelection::fromJson(s.json()).json()==s.json(),"stroke roundtrip");check(sl::resolveSelection(scene,s)==expected,"stroke display does not invalidate weights");
     scene.splats.resize(2);scene.camera.eye={0,0,5};scene.camera.up={0,1,0};for(auto &g:scene.splats){g={};g.motionSigma[3]=100;g.scaleOpacity[0]=g.scaleOpacity[1]=g.scaleOpacity[2]=.1;g.scaleOpacity[3]=.95;g.rotation[0]=1;}scene.splats[0].posTime[2]=1;
     auto hit=sl::pickGaussian(scene,scene.camera,{640,360},{320,180},0);check(hit&&hit->gaussian==0,"front contribution beats occluded back point");scene.splats[0].posTime[3]=5;scene.splats[0].motionSigma[3]=.1;hit=sl::pickGaussian(scene,scene.camera,{640,360},{320,180},0);check(hit&&hit->gaussian==1,"time-dependent visibility");check(!sl::pickGaussian(scene,scene.camera,{640,360},{10,10},0),"empty pixel");scene.splats[0]=scene.splats[1];hit=sl::pickGaussian(scene,scene.camera,{640,360},{320,180},0);check(hit&&hit->gaussian==1,"equal-depth reverse draw order");
     std::cout<<"selection tests passed\n";return 0;

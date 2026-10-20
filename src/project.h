@@ -4,6 +4,7 @@
 
 namespace sl {
 // In-memory project paths are absolute. Relative file references belong to the codec.
+// Version 5 embeds exact selection results.
 // Version 4 adds stable node identities, selection sidecars and alpha graphs.
 // Version 3 adds SH3 preview semantics and persistent projection filtering.
 // Version 2 adds explicitly typed node effects. Version 1 loads without effects;
@@ -14,10 +15,11 @@ struct Project {
     QString assetPath;
     float maxSigma = .06f; // Projected sigma / image height. Preview only; zero disables.
     QString analysisPath;
+    std::vector<SelectionResult> selections;
 };
 class ProjectCodec {
 public:
-    static constexpr int Version = 4;
+    static constexpr int Version = 5;
     static constexpr auto ColorModel = "training-rgb-sh";
     static Project decode(const QByteArray &bytes, const QString &projectPath);
     static QByteArray encode(const Project &project, const QString &projectPath);

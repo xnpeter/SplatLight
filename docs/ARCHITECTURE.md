@@ -130,6 +130,8 @@ queries features asynchronously, cancels stale work and uploads only changed
 selection planes. An additional 1616-byte uniform and RGBA32F weight texture
 keep the existing grade uniform below the minimum GPU uniform-buffer limit.
 The shader evaluates the same topological alpha graph before serial RGB grading;
-selection never changes Gaussian opacity. Missing analysis propagates an invalid
+selection never changes Gaussian opacity. Version 5 projects embed losslessly compressed float32 selections keyed by source SHA-256 and query signature. Matching snapshots render without a feature sidecar. Missing analysis and missing matching snapshots propagate an invalid
 state through the DAG and closes the resulting grade, including inverted masks.
 The alpha graph has stable IDs independent of node order and rejects cycles.
+
+Positive/negative viewer strokes are collected on the UI thread and sampled/picked on a worker after release. A stroke commits as one document history transaction; reference camera/time/path are serialized for display. Snapshot payloads live outside document history to avoid copying millions of weights on each edit.

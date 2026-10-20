@@ -1,6 +1,7 @@
 #include "selection.h"
 #include "model.h"
 #include <QFile>
+#include <QCryptographicHash>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -19,7 +20,7 @@ QString alphaOperationName(AlphaOperation op){return QStringList{"Intersect","Un
 float combineAlpha(float a,float b,AlphaOperation op){switch(op){case AlphaOperation::Union:return std::max(a,b);case AlphaOperation::Subtract:return std::max(0.f,a-b);case AlphaOperation::Xor:return std::abs(a-b);case AlphaOperation::Multiply:return a*b;default:return std::min(a,b);}}
 QJsonObject SmartSelection::json()const {
     QJsonArray a;for(auto p:prompts)a.append(QJsonObject{{"gaussian",double(p.gaussian)},{"positive",p.positive},{"time",p.time}});
-    return {{"id",id},{"featureId",featureId},{"threshold",threshold},{"softness",softness},{"scale",scale},{"prompts",a}};
+    return {{"id",id},{"featureId",featureId},{"threshold",threshold},{"softness",softness},{"scale",scale},{"prompts",a},{"strokes",strokes}};
 }
 SmartSelection SmartSelection::fromJson(const QJsonObject &o){
     SmartSelection s;s.id=o["id"].toString();s.featureId=o["featureId"].toString();
@@ -28,7 +29,44 @@ SmartSelection SmartSelection::fromJson(const QJsonObject &o){
     if(o.contains("prompts")&&!o["prompts"].isArray())bad("Invalid selection prompts.");
     const auto a=o["prompts"].toArray();if(a.size()>256)bad("A selection supports at most 256 prompts.");
     for(auto v:a){if(!v.isObject())bad("Invalid selection prompt.");auto p=v.toObject();if(p.contains("positive")&&!p["positive"].isBool())bad("Invalid prompt operation.");double i=p["gaussian"].toDouble(-1),t=p["time"].toDouble(-1);if(i<0||i>=16777216||i!=std::floor(i)||!std::isfinite(t)||t<0)bad("Invalid selection prompt.");s.prompts.push_back({quint32(i),p["positive"].toBool(true),float(t)});}
+    if(o.contains("strokes")&&!o["strokes"].isArray())bad("Invalid selection strokes.");
+    s.strokes=o["strokes"].toArray();if(s.strokes.size()>256)bad("Too many strokes.");
+    for(auto v:s.strokes){auto stroke=v.toObject();auto points=stroke["points"].toArray();
+        if(!v.isObject()||!stroke["camera"].isObject()||!stroke["positive"].isBool()||!stroke["time"].isDouble()||stroke["time"].toDouble()<0||points.empty()||points.size()>2048)bad("Invalid stroke.");
+        for(auto p:points){auto xy=p.toArray();if(xy.size()!=2)bad("Invalid stroke point.");for(auto x:xy)if(!x.isDouble()||x.toDouble()<0||x.toDouble()>1)bad("Invalid stroke coordinate.");}
+    }
     if(s.id.isEmpty()||s.featureId.isEmpty())bad("Selection is missing its analysis identity.");return s;
+}
+QString selectionQueryKey(const SmartSelection &s){
+    auto o=s.json();o.remove("strokes");
+    return QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(o).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex());
+}
+QJsonObject SelectionResult::json()const{
+    if(!weights||weights->empty()||weights->size()>16777216||queryKey.size()!=64||assetHash.isEmpty())bad("Invalid saved selection.");
+    QByteArray bytes(qsizetype(weights->size()*4),Qt::Uninitialized);
+    for(size_t i=0;i<weights->size();i++){float x=(*weights)[i];if(!std::isfinite(x)||x<0||x>1)bad("Invalid saved mask weight.");quint32 bits;std::memcpy(&bits,&x,4);qToLittleEndian(bits,bytes.data()+i*4);}
+    return {{"query",queryKey},{"asset_sha256",assetHash},{"count",double(weights->size())},{"encoding","zlib-f32le"},{"data",QString::fromLatin1(qCompress(bytes).toBase64())}};
+}
+SelectionResult SelectionResult::fromJson(const QJsonObject &o){
+    SelectionResult r;r.queryKey=o["query"].toString();r.assetHash=o["asset_sha256"].toString();double count=o["count"].toDouble();
+    if(r.queryKey.size()!=64||r.assetHash.isEmpty()||count<1||count>16777216||count!=std::floor(count)||o["encoding"]!="zlib-f32le"||!o["data"].isString())bad("Invalid saved selection header.");
+    auto packed=QByteArray::fromBase64(o["data"].toString().toLatin1(),QByteArray::AbortOnBase64DecodingErrors);
+    if(packed.size()<4||qFromBigEndian<quint32>(packed.constData())!=quint64(count)*4)bad("Invalid saved selection size.");
+    auto bytes=qUncompress(packed);if(bytes.size()!=qsizetype(count)*4)bad("Corrupt saved selection.");
+    auto weights=std::make_shared<std::vector<float>>(size_t(count));
+    for(size_t i=0;i<weights->size();i++){quint32 bits=qFromLittleEndian<quint32>(bytes.constData()+i*4);float x;std::memcpy(&x,&bits,4);if(!std::isfinite(x)||x<0||x>1)bad("Invalid saved mask weight.");(*weights)[i]=x;}r.weights=weights;return r;
+}
+bool SelectionResult::matches(const Scene &scene,const SmartSelection &s)const{return assetHash==scene.assetHash&&weights&&weights->size()==scene.splats.size()&&queryKey==selectionQueryKey(s);}
+std::vector<float> resolveSelection(const Scene &scene,const SmartSelection &s,const std::function<bool()> &cancel){
+    for(auto &r:scene.savedSelections)if(r.matches(scene,s))return *r.weights;
+    if(!scene.features||scene.features->id!=s.featureId)bad("需要此素材的分析才能修改选区；已保存的选区仍可恢复。");
+    return scene.features->query(s,cancel);
+}
+std::vector<SelectionResult> captureSelections(const Scene &scene,const Document &doc){
+    std::vector<SelectionResult> out;
+    for(auto &n:doc.nodes)if(n.selection){auto key=selectionQueryKey(*n.selection);if(std::any_of(out.begin(),out.end(),[&](auto &r){return r.queryKey==key;}))continue;
+        out.push_back({key,scene.assetHash,std::make_shared<const std::vector<float>>(resolveSelection(scene,*n.selection,{}))});}
+    return out;
 }
 std::shared_ptr<const FeatureField> FeatureField::load(const QString &path,const Scene &scene){
     QFile f(path);if(!f.open(QIODevice::ReadOnly))bad(f.errorString());

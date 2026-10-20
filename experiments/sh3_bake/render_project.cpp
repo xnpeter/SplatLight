@@ -17,6 +17,9 @@ int main(int argc,char **argv){
  try {
   auto project=sl::ProjectCodec::load(QString::fromLocal8Bit(argv[1]));const QString dir=QString::fromLocal8Bit(argv[2]),mode=argv[3];
   QDir().mkpath(dir);auto scene=sl::loadPly(argc>4&&QString(argv[4])!="-"?QString::fromLocal8Bit(argv[4]):project.assetPath);
+  scene->savedSelections=project.selections;
+  bool needsFeatures=false;for(auto &n:project.document.nodes)if(n.selection){bool found=false;for(auto &saved:scene->savedSelections)found|=saved.matches(*scene,*n.selection);needsFeatures|=!found;}
+  if(needsFeatures&&!project.analysisPath.isEmpty())scene->features=sl::FeatureField::load(project.analysisPath,*scene);
   auto doc=project.document;doc.guides=false;doc.mask=mode=="mask";doc.bypass=mode=="bypass";
   Viewport view;view.setFixedSize(960,540);view.setFixedColorBufferSize(QSize(1920,1080));view.document=&doc;view.setScene(scene);view.camera=project.camera;view.maxSigma=project.maxSigma;view.setSortBackend("gpu");
   if(argc>5){const auto rotation=QQuaternion::fromAxisAndAngle(view.camera.up,QString(argv[5]).toFloat());view.camera.eye=view.camera.target+rotation.rotatedVector(view.camera.eye-view.camera.target);}

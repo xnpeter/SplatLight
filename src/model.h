@@ -34,6 +34,7 @@ struct Scene {
     QString path;
     QString assetHash;
     std::shared_ptr<const FeatureField> features;
+    std::vector<SelectionResult> savedSelections;
     std::vector<Splat> splats;
     // Channel-major: 15 higher SH coefficients + one padding float per channel.
     std::vector<std::array<float,48>> shRest;

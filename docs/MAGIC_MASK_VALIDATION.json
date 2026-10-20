@@ -252,5 +252,25 @@
     "Coverage is diagnostic, not independently annotated segmentation accuracy.",
     "Query/pick timings are single-run measurements, not benchmarks."
   ],
-  "packaged_app_signature_verified": true
+  "packaged_app_signature_verified": true,
+  "stroke_and_embedded_selection_update": {
+    "project_version": 5,
+    "ctest": "14/14 passed; GPU test expanded to 12 cases",
+    "static_ui": "artifacts/magic-mask/strokes-static/selection-ui.json",
+    "dynamic_ui": "artifacts/magic-mask/strokes-dynamic/selection-ui.json",
+    "embedded_vs_feature_recomputed_render": {
+      "frames": 12,
+      "resolution": [
+        1920,
+        1080
+      ],
+      "max_pixel_difference": 0,
+      "report": "artifacts/magic-mask/restore-dynamic/comparison.json"
+    },
+    "limitations": [
+      "Editing semantic prompts still requires original feature analysis",
+      "Prompt strokes apply to whole clip, not temporal keyframes",
+      "CUDA analysis preparation remains required for new assets"
+    ]
+  }
 }

@@ -29,12 +29,14 @@ private:
     void refreshSelection();
     void loadFeatures(QString path,bool authored=true);
     void pickSelection(quint32 gaussian,int mode);
+    void strokeSelection(const std::vector<quint32> &,int mode,const QJsonObject &stroke);
     void analyzeSelection();
     QString analysisPath;
     QProcess *analysisProcess=nullptr;
     QPushButton *analyzeButton=nullptr,*cancelAnalysisButton=nullptr;
     QLabel *selectionLabel=nullptr;
-    QComboBox *selectionTool=nullptr,*alphaOperation=nullptr,*alphaInputList=nullptr;
+    int selectionMode=1;
+    QComboBox *alphaOperation=nullptr,*alphaInputList=nullptr;
     QDoubleSpinBox *selectionThreshold=nullptr,*selectionSoftness=nullptr,*selectionScale=nullptr;
     QCheckBox *alphaInvert=nullptr,*maskOnly=nullptr;
     void refresh();

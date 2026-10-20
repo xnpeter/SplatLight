@@ -171,7 +171,7 @@ void MainWindow::buildUi() {
     clipTimeline=new ClipTimeline;clipTimeline->setFixedHeight(51);root->addWidget(clipTimeline);connect(clipTimeline,&ClipTimeline::seek,this,[this](float t){setPlaying(false);setTime(t);});
     auto tools=bar(root,34);auto group=new QButtonGroup(this);group->setExclusive(true);
     QStringList tabNames={"Primaries - Color Wheels","Window","Tracker - Window","Magic Mask"};
-    for(int i=0;i<4;i++){auto b=button(i==3?"M":"");if(i<3)b->setIcon(paletteIcon(i));b->setIconSize(QSize(28,24));b->setFixedSize(49,31);b->setToolTip(tabNames[i]);b->setCheckable(true);b->setObjectName("paletteButton");group->addButton(b,i);paletteButtons.push_back(b);tools->addWidget(b);connect(b,&QPushButton::toggled,this,[this,i](bool checked){if(checked)setPalette(i);});}tools->addStretch();tools->addWidget(caption("3D GAUSSIAN COLOR"));
+    for(int i=0;i<4;i++){auto b=button(i==3?"Magic Mask":"");if(i<3)b->setIcon(paletteIcon(i));b->setIconSize(QSize(28,24));b->setFixedSize(i==3?104:49,31);b->setToolTip(tabNames[i]);b->setCheckable(true);b->setObjectName("paletteButton");group->addButton(b,i);paletteButtons.push_back(b);tools->addWidget(b);connect(b,&QPushButton::toggled,this,[this,i](bool checked){if(checked)setPalette(i);});}tools->addStretch();tools->addWidget(caption("3D GAUSSIAN COLOR"));
     auto bottom=new QSplitter(Qt::Horizontal);bottom->setHandleWidth(2);bottom->setFixedHeight(300);root->addWidget(bottom);
     auto palettePanel=new QWidget;auto pl=panel(palettePanel);auto ph=bar(pl,24);paletteTitle=new QLabel(tabNames[0]);paletteTitle->setStyleSheet("font-weight:600;");ph->addWidget(paletteTitle);ph->addStretch();auto resetGrade=button("↶");resetGrade->setToolTip("复位当前节点调色；保留 Window 和关键帧");ph->addWidget(resetGrade);
     connect(resetGrade,&QPushButton::clicked,this,[this]{this->resetGrade();});
@@ -305,7 +305,7 @@ void MainWindow::buildUi() {
     shortcut("Space",[this]{setPlaying(!playback.isActive());});shortcut("Shift+H",[this]{mask->toggle();});shortcut("F",[this]{view->resetCamera();});
     shortcut("Right",[this]{setPlaying(false);setTime(doc.time+1/view->scene->fps);});shortcut("Left",[this]{setPlaying(false);setTime(doc.time-1/view->scene->fps);});
 }
-void MainWindow::setPalette(int i){paletteStack->setCurrentIndex(i);paletteButtons[i]->setChecked(true);paletteTitle->setText(QStringList{"Primaries - Color Wheels","Window","Tracker - Window","Magic Mask"}[i]);view->selectionTool=i==3?selectionTool->currentIndex()-1:-1;view->windowEditingEnabled=i!=3;}
+void MainWindow::setPalette(int i){paletteStack->setCurrentIndex(i);paletteButtons[i]->setChecked(true);paletteTitle->setText(QStringList{"Primaries - Color Wheels","Window","Tracker - Window","Magic Mask"}[i]);view->selectionTool=i==3?selectionMode:-1;view->windowEditingEnabled=i!=3;view->setCursor(i==3?Qt::CrossCursor:Qt::ArrowCursor);view->invalidate();}
 void MainWindow::addWindow(sl::WindowShape shape){
     if(tracking)return;
     auto &n=node();bool reuse=n.extraWindows.empty()&&!n.window.enabled&&n.windowKeys.empty();
@@ -575,8 +575,9 @@ void MainWindow::loadScene(QString path, std::optional<sl::Project> project, QSt
     // accidentally replace the payload associated with the asset being loaded.
     connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,project=std::move(project),projectFile=std::move(projectFile)]{
         loading=false;try {auto s=watcher->result();
+            if(project)for(auto &saved:project->selections)if(saved.assetHash!=s->assetHash||!saved.weights||saved.weights->size()!=s->splats.size())throw std::runtime_error("工程内选区与原始素材不匹配（SHA-256 或高斯数量）。");
             applyScene(s);
-            if(project){doc=project->document;view->camera=project->camera;view->maxSigma=project->maxSigma;{QSignalBlocker block(screenLimit);screenLimit->setValue(project->maxSigma*100);}projectPath=projectFile;history={doc.json()};historyIndex=0;setTime(doc.time);refresh();if(!project->analysisPath.isEmpty())loadFeatures(project->analysisPath,false);}
+            if(project){view->scene->savedSelections=project->selections;doc=project->document;view->camera=project->camera;view->maxSigma=project->maxSigma;{QSignalBlocker block(screenLimit);screenLimit->setValue(project->maxSigma*100);}projectPath=projectFile;history={doc.json()};historyIndex=0;setTime(doc.time);refresh();if(!project->analysisPath.isEmpty())loadFeatures(project->analysisPath,false);}
             statusLabel->setText(QString("载入 %1 个高斯 · %2 fps · %3 s%4 · SH%5").arg(QLocale().toString(qint64(s->splats.size()))).arg(s->fps).arg(s->duration,0,'f',2).arg(s->rejected?QString(" · 已隔离 %1 个无效记录").arg(s->rejected):"").arg(s->shDegree));
             if(!smokeDirectory.isEmpty())runSmokeTest(smokeDirectory);
         }catch(const std::exception &e){statusLabel->setText("载入失败");if(!smokeDirectory.isEmpty()){qCritical("%s",e.what());qApp->exit(1);}else QMessageBox::critical(this,"无法载入",QString::fromUtf8(e.what()));}
@@ -584,12 +585,13 @@ void MainWindow::loadScene(QString path, std::optional<sl::Project> project, QSt
     });
     watcher->setFuture(QtConcurrent::run([path]{return sl::loadPly(path);}));
 }
-bool MainWindow::confirmDiscard(){if(!dirty)return true;auto answer=QMessageBox::question(this,"保存调色工程？","当前工程有未保存的修改。",QMessageBox::Save|QMessageBox::Discard|QMessageBox::Cancel);if(answer==QMessageBox::Save)return saveProject();return answer==QMessageBox::Discard;}
+bool MainWindow::confirmDiscard(){if(view->drawingSelection||view->selectionInputPending){statusLabel->setText("正在处理笔画，请稍候再关闭或切换素材。");return false;}if(!dirty)return true;auto answer=QMessageBox::question(this,"保存调色工程？","当前工程有未保存的修改。",QMessageBox::Save|QMessageBox::Discard|QMessageBox::Cancel);if(answer==QMessageBox::Save)return saveProject();return answer==QMessageBox::Discard;}
 void MainWindow::closeEvent(QCloseEvent *e){if(confirmDiscard()){if(trackCancel)trackCancel->store(true);e->accept();}else e->ignore();}
 bool MainWindow::saveProject(bool choose) {
+    if(view->drawingSelection||view->selectionInputPending){statusLabel->setText("请等当前笔画处理完成再保存工程。");return false;}
     if(!view->scene || view->scene->path.isEmpty()){QMessageBox::information(this,"保存工程","请先打开一个实际 PLY 素材。");return false;}
     QString path=projectPath;if(path.isEmpty()||choose)path=QFileDialog::getSaveFileName(this,"保存 SplatLight 工程",projectPath,"SplatLight (*.splatlight)");if(path.isEmpty())return false;if(!path.endsWith(".splatlight"))path+=".splatlight";
-    try {sl::ProjectCodec::save(path,{doc,view->camera,view->scene->path,view->maxSigma,analysisPath});}
+    try {sl::Project p{doc,view->camera,view->scene->path,view->maxSigma,analysisPath};p.selections=sl::captureSelections(*view->scene,doc);sl::ProjectCodec::save(path,p);view->scene->savedSelections=p.selections;}
     catch(const std::exception &e){QMessageBox::critical(this,"保存失败",QString::fromUtf8(e.what()));return false;}
     projectPath=path;dirty=false;updateTitle();statusLabel->setText("工程已保存，原始 PLY 未修改。");return true;
 }

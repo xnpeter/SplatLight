@@ -32,6 +32,11 @@ public:
 
         if(d.bypass){p.setPen(QColor("#ffca78"));p.drawText(QRect(18,12,width()-36,22),Qt::AlignRight,"BYPASS · 原始颜色");}
         if(d.mask){p.setPen(QColor("#7ae1ba"));p.drawText(QRect(18,40,width()-36,22),Qt::AlignRight,"MASK / ALPHA");}
+        if(view->selectionTool>=0&&view->showSelectionStrokes){
+            auto draw=[&](const QPolygonF &points,bool positive){if(points.empty())return;p.setBrush(Qt::NoBrush);p.setPen(QPen(QColor(0,0,0,190),5,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));if(points.size()>1)p.drawPolyline(points);p.drawEllipse(points.front(),5,5);p.setPen(QPen(positive?QColor("#71efaf"):QColor("#ff6378"),3,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));if(points.size()>1)p.drawPolyline(points);p.drawEllipse(points.front(),5,5);p.drawText(points.front()+QPointF(8,-7),positive?"+":"−");};
+            if(d.selected>=0&&d.selected<int(d.nodes.size())){auto &s=d.nodes[d.selected].selection;if(s)for(auto v:s->strokes){auto stroke=v.toObject();if(stroke["camera"].toObject()!=view->camera.json()||std::abs(stroke["time"].toDouble()-d.time)>.001)continue;QPolygonF points;for(auto v:stroke["points"].toArray()){auto xy=v.toArray();points.append({xy[0].toDouble()*width(),xy[1].toDouble()*height()});}draw(points,stroke["positive"].toBool());}}
+            if(view->drawingSelection)draw(view->strokePath,view->strokeMode!=2);
+        }
         if(!d.guides || d.selected<0 || d.selected>=int(d.nodes.size()))return;
         const auto &node=d.nodes[d.selected];
         p.setBrush(Qt::NoBrush);p.setPen(QPen(QColor(180,195,215,85),1,Qt::DashLine));
@@ -106,6 +111,7 @@ void Viewport::requestScopes(QSize size){
     if(!scopesDisabled){scopesRequested=true;update();}
 }
 void Viewport::setScene(std::shared_ptr<sl::Scene> s) {
+    drawingSelection=false;strokePath.clear();
     ++sceneGeneration;
     if(selectionCancel)selectionCancel->store(true);selectionKey.clear();requestedSelectionKey.clear();selectionData={0};selectionSlots.fill(-2);selectionDirty=true;
     scene=std::move(s);camera=scene->camera;sourceDirty=true;sortDirty=true;failed=false;
@@ -195,7 +201,8 @@ void Viewport::updateSelections(){
     if(key==requestedSelectionKey)return;
     requestedSelectionKey=key;if(selectionCancel)selectionCancel->store(true);
     auto cancel=selectionCancel=std::make_shared<std::atomic<bool>>(false);
-    auto field=scene->features;auto nodes=document->nodes;size_t count=scene->splats.size();
+    auto selectionScene=std::make_shared<sl::Scene>();selectionScene->assetHash=scene->assetHash;selectionScene->features=scene->features;selectionScene->savedSelections=scene->savedSelections;
+    auto nodes=document->nodes;size_t count=scene->splats.size();
     struct Result{std::vector<float> data;std::array<int,16> mapping;QString error;};
     QElapsedTimer queryTimer;queryTimer.start();auto watcher=new QFutureWatcher<Result>(this);
     connect(watcher,&QFutureWatcher<Result>::finished,this,[this,watcher,key,cancel,queryTimer]{
@@ -203,11 +210,17 @@ void Viewport::updateSelections(){
         setProperty("selectionQueryMs",queryTimer.elapsed());selectionKey=key;selectionData=std::move(result.data);selectionSlots=result.mapping;selectionDirty=true;
         emit selectionStatus(result.error.isEmpty()?"选区已更新":result.error);invalidate();
     });
-    watcher->setFuture(QtConcurrent::run([field,nodes,count,cancel]{
+    watcher->setFuture(QtConcurrent::run([selectionScene,nodes,count,cancel]{
         Result r;r.mapping.fill(-2);int slot=0;
         try{for(int i=0;i<int(nodes.size());i++)if(nodes[i].selection){
-            if(!field||field->id!=nodes[i].selection->featureId){r.error="选区分析缺失或不匹配：已关闭该选区的调色";continue;}
-            auto w=field->query(*nodes[i].selection,[cancel]{return cancel->load();});if(cancel->load())return r;
+            std::vector<float> w;auto query=sl::selectionQueryKey(*nodes[i].selection);
+            for(auto &saved:selectionScene->savedSelections)if(saved.assetHash==selectionScene->assetHash&&saved.queryKey==query&&saved.weights&&saved.weights->size()==count){w=*saved.weights;break;}
+            if(w.empty()){
+                auto field=selectionScene->features;
+                if(!field||field->id!=nodes[i].selection->featureId){r.error="未找到此选区的已保存结果或分析，选区保持关闭";continue;}
+                w=field->query(*nodes[i].selection,[cancel]{return cancel->load();});
+            }
+            if(cancel->load())return r;
             if(w.size()!=count)throw std::runtime_error("Incomplete selection weights.");
             r.mapping[i]=slot++;r.data.insert(r.data.end(),w.begin(),w.end());
         }}catch(const std::exception&e){r.error=QString::fromUtf8(e.what());r.mapping.fill(-2);r.data.clear();}
@@ -363,13 +376,21 @@ static bool worldAxisParameter(QPointF point,QSize size,const sl::Camera &camera
     parameter=(origin[axis]-parallel*QVector3D::dotProduct(ray,origin))/denominator;
     return std::isfinite(parameter);
 }
+void Viewport::cancelSelectionStroke(){++selectionGesture;drawingSelection=false;strokePath.clear();overlay->update();}
+void Viewport::sampleSelection(QPointF point){
+    point.setX(std::clamp(point.x(),0.,double(width())));point.setY(std::clamp(point.y(),0.,double(height())));
+    if(strokePath.size()<2048)strokePath.append(point);
+    overlay->update();
+}
 void Viewport::mousePressEvent(QMouseEvent *e) {
     setFocus();lastMouse=e->pos();draggingWindow=false;
     if(selectionTool>=0&&e->button()==Qt::LeftButton&&scene&&document){
-        auto renderSize=renderTarget()?renderTarget()->pixelSize():size();QPointF pixel(e->position().x()*renderSize.width()/width(),e->position().y()*renderSize.height()/height());
-        QElapsedTimer pickTimer;pickTimer.start();auto picked=sl::pickGaussian(*scene,camera,renderSize,pixel,document->time,maxSigma);setProperty("selectionPickMs",pickTimer.elapsed());
-        if(picked&&selectionPicked){int mode=selectionTool;if(e->modifiers()&(Qt::ControlModifier|Qt::MetaModifier))mode=2;else if(e->modifiers()&Qt::ShiftModifier)mode=1;selectionPicked(picked->gaussian,mode);}
-        else emit selectionStatus("此处没有可见高斯");e->accept();return;
+        if(selectionInputPending){emit selectionStatus("正在处理上一笔，请稍候…");e->accept();return;}
+        if(!scene->features){emit selectionStatus("请先准备或导入素材分析；工程内已保存的选区仍可使用。");e->accept();return;}
+        if(selectionStrokeStarted)selectionStrokeStarted();
+        drawingSelection=true;strokeMode=selectionTool;if(e->modifiers()&(Qt::ControlModifier|Qt::MetaModifier))strokeMode=2;else if(e->modifiers()&Qt::ShiftModifier)strokeMode=1;
+        strokeNode=document->selected;strokeNodeId=document->nodes[strokeNode].id;strokeCamera=camera.json();strokeTime=document->time;
+        strokePath.clear();sampleSelection(e->position());e->accept();return;
     }
     if(windowEditingEnabled && selectedWindow(document) && e->button()==Qt::LeftButton) {
         auto w=document->nodes[document->selected].windowAt(document->time);
@@ -384,12 +405,12 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
     }
 }
 void Viewport::mouseMoveEvent(QMouseEvent *e) {
-    if(selectionTool>=0&&(e->buttons()&Qt::LeftButton)){e->accept();return;}
+    if(selectionTool>=0&&(e->buttons()&Qt::LeftButton)){if(drawingSelection)sampleSelection(e->position());e->accept();return;}
     if(e->buttons()==Qt::NoButton){
         const sl::GizmoHandle *h=nullptr;
         sl::WindowGizmo g;
         if(windowEditingEnabled && selectedWindow(document) && document->guides){g=sl::windowGizmo(document->nodes[document->selected].windowAt(document->time),camera,projection(),size());h=hitHandle(g,e->position());}
-        setCursor(h?(h->action==sl::GizmoAction::Move?Qt::SizeAllCursor:h->action==sl::GizmoAction::Rotate?Qt::CrossCursor:(h->action==sl::GizmoAction::Feather || h->action==sl::GizmoAction::FeatherOuter)?Qt::PointingHandCursor:Qt::SizeFDiagCursor):Qt::ArrowCursor);
+        setCursor(h?(h->action==sl::GizmoAction::Move?Qt::SizeAllCursor:h->action==sl::GizmoAction::Rotate?Qt::CrossCursor:(h->action==sl::GizmoAction::Feather || h->action==sl::GizmoAction::FeatherOuter)?Qt::PointingHandCursor:Qt::SizeFDiagCursor):(selectionTool>=0?Qt::CrossCursor:Qt::ArrowCursor));
         return;
     }
     auto delta=e->pos()-lastMouse;lastMouse=e->pos();
@@ -441,7 +462,7 @@ void Viewport::mouseMoveEvent(QMouseEvent *e) {
         for(int k=0;k<3;++k)w.radius[k]=std::clamp(w.radius[k],.001f,10000.f);
         if(windowChanged)windowChanged();invalidate();return;
     }
-    if(e->buttons()&Qt::RightButton || e->buttons()&Qt::MiddleButton || e->modifiers()&Qt::ShiftModifier) {
+    if((e->buttons()&Qt::RightButton && selectionTool<0) || e->buttons()&Qt::MiddleButton || e->modifiers()&Qt::ShiftModifier) {
         auto move=-right*(delta.x()*scale)+up*(delta.y()*scale);camera.eye+=move;camera.target+=move;
     } else {
         auto v=camera.eye-camera.target;auto yaw=QQuaternion::fromAxisAndAngle(camera.up,-delta.x()*.3f);v=yaw.rotatedVector(v);
@@ -450,7 +471,33 @@ void Viewport::mouseMoveEvent(QMouseEvent *e) {
         camera.eye=camera.target+v;
     }invalidate(true);
 }
-void Viewport::mouseReleaseEvent(QMouseEvent *){
+void Viewport::mouseReleaseEvent(QMouseEvent *event){
+    if(drawingSelection&&event->button()==Qt::LeftButton){
+        if(selectionTool>=0&&document&&document->selected==strokeNode&&document->nodes[strokeNode].id==strokeNodeId&&camera.json()==strokeCamera&&document->time==strokeTime){
+            sampleSelection(event->position());QJsonArray points;for(auto p:strokePath)points.append(QJsonArray{p.x()/width(),p.y()/height()});
+            auto path=strokePath;auto pickedScene=scene;auto pickedCamera=camera;auto renderSize=renderTarget()?renderTarget()->pixelSize():size();auto logicalSize=size();auto time=strokeTime;auto sigma=maxSigma;
+            auto nodeSnapshot=document->nodes[strokeNode].json();auto target=strokeNode;int mode=strokeMode;
+            QJsonObject stroke{{"points",points},{"camera",strokeCamera},{"time",strokeTime},{"positive",strokeMode!=2}};
+            auto gesture=++selectionGesture;selectionInputPending=true;emit selectionStatus("正在识别笔画…");
+            auto watcher=new QFutureWatcher<std::vector<quint32>>(this);QElapsedTimer timer;timer.start();
+            connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,pickedScene,nodeSnapshot,target,mode,stroke,timer,gesture]{
+                auto ids=watcher->result();watcher->deleteLater();selectionInputPending=false;setProperty("selectionPickMs",timer.elapsed());
+                if(gesture!=selectionGesture)return;
+                if(scene!=pickedScene||!document||document->selected!=target||target>=int(document->nodes.size())||document->nodes[target].json()!=nodeSnapshot){emit selectionStatus("节点已更改，本次笔画已取消");return;}
+                if(!ids.empty()&&selectionStrokeFinished)selectionStrokeFinished(ids,mode,stroke);else emit selectionStatus("笔画未碰到可见高斯，请画在物体内部");
+            });
+            watcher->setFuture(QtConcurrent::run([path,pickedScene,pickedCamera,renderSize,logicalSize,time,sigma]{
+                std::vector<quint32> ids;std::vector<double> distance(path.size(),0);for(int i=1;i<path.size();i++)distance[i]=distance[i-1]+QLineF(path[i-1],path[i]).length();
+                int samples=std::clamp(int(std::ceil(distance.back()/12))+1,1,32);size_t segment=1;
+                for(int i=0;i<samples;i++){double at=samples==1?0:distance.back()*i/(samples-1);while(segment<distance.size()&&distance[segment]<at)segment++;auto p=path.front();
+                    if(segment<distance.size()&&distance[segment]>distance[segment-1])p=path[int(segment)-1]+(path[int(segment)]-path[int(segment)-1])*((at-distance[segment-1])/(distance[segment]-distance[segment-1]));
+                    QPointF pixel(p.x()*renderSize.width()/logicalSize.width(),p.y()*renderSize.height()/logicalSize.height());auto hit=sl::pickGaussian(*pickedScene,pickedCamera,renderSize,pixel,time,sigma);
+                    if(hit&&std::find(ids.begin(),ids.end(),hit->gaussian)==ids.end())ids.push_back(hit->gaussian);
+                }return ids;
+            }));
+        }
+        drawingSelection=false;strokePath.clear();overlay->update();event->accept();return;
+    }
     bool edited=draggingWindow;draggingWindow=false;dragNode=dragWindowIndex=-1;dragDocument=nullptr;
     if(edited && windowEditFinished)windowEditFinished();
 }

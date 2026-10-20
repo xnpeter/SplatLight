@@ -1,5 +1,6 @@
 #pragma once
 #include <QJsonObject>
+#include <QJsonArray>
 #include <QPointF>
 #include <QSize>
 #include <QString>
@@ -28,9 +29,22 @@ struct SmartSelection {
     QString featureId;
     float threshold=.7f, softness=.08f, scale=.5f;
     std::vector<SelectionPrompt> prompts;
+    QJsonArray strokes; // normalized viewer paths, camera and time for prompt display
     QJsonObject json() const;
     static SmartSelection fromJson(const QJsonObject &object);
 };
+
+// Exact float32 mask snapshots embedded in the project, independent of feature files.
+struct SelectionResult {
+    QString queryKey, assetHash;
+    std::shared_ptr<const std::vector<float>> weights;
+    QJsonObject json() const;
+    static SelectionResult fromJson(const QJsonObject &);
+    bool matches(const Scene &,const SmartSelection &) const;
+};
+QString selectionQueryKey(const SmartSelection &);
+std::vector<float> resolveSelection(const Scene &,const SmartSelection &,const std::function<bool()> &cancel={});
+std::vector<SelectionResult> captureSelections(const Scene &,const Document &);
 
 // Immutable analysis sidecar, in the ORIGINAL PLY vertex order. No reordering
 // or nearest-neighbour remapping at import: mismatched assets are rejected.

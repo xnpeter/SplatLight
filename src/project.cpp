@@ -36,7 +36,7 @@ Project ProjectCodec::decode(const QByteArray &bytes, const QString &projectPath
     const auto object = parsed.object();
     if (object.value("format").toString() != "splatlight") fail("不是 SplatLight 工程。");
     const auto version = object.value("version");
-    if (!version.isDouble() || (version.toDouble() != 1 && version.toDouble() != 2 && version.toDouble() != 3 && version.toDouble() != Version))
+    if (!version.isDouble() || (version.toDouble() != 1 && version.toDouble() != 2 && version.toDouble() != 3 && version.toDouble() != 4 && version.toDouble() != Version))
         fail("不支持此工程版本，请使用兼容的 SplatLight 版本打开。");
     // Early version-1 projects did not write this tag. Absence means legacy;
     // an explicit unknown tag must never silently adopt legacy color math.
@@ -58,6 +58,14 @@ Project ProjectCodec::decode(const QByteArray &bytes, const QString &projectPath
     project.camera = Camera::fromJson(object.value("camera").toObject());
     project.assetPath = QDir::cleanPath(QDir(QFileInfo(projectPath).absolutePath()).absoluteFilePath(asset.toString()));
     if(object.contains("analysis")){if(!object["analysis"].isString())fail("Invalid analysis path.");auto path=object["analysis"].toString();if(!path.isEmpty())project.analysisPath=QDir::cleanPath(QDir(QFileInfo(projectPath).absolutePath()).absoluteFilePath(path));}
+    if(object.contains("selections")){
+        if(version.toInt()<5||!object["selections"].isArray()||object["selections"].toArray().size()>MaxNodes)fail("Invalid saved selections.");
+        QSet<QString> seen;
+        for(auto v:object["selections"].toArray()){auto result=SelectionResult::fromJson(v.toObject());
+            if(seen.contains(result.queryKey))fail("Duplicate saved selection.");seen.insert(result.queryKey);
+            bool found=false;for(auto &n:project.document.nodes)if(n.selection&&selectionQueryKey(*n.selection)==result.queryKey)found=true;
+            if(!found)fail("Stale saved selection.");project.selections.push_back(std::move(result));}
+    }
     return project;
 }
 QByteArray ProjectCodec::encode(const Project &project, const QString &projectPath) {
@@ -74,7 +82,11 @@ QByteArray ProjectCodec::encode(const Project &project, const QString &projectPa
     if(!std::isfinite(project.maxSigma)||project.maxSigma<0||project.maxSigma>1)fail("工程屏幕上限无效。");
     alphaOrder(project.document);
     if(!project.analysisPath.isEmpty()&&!QDir::isAbsolutePath(project.analysisPath))fail("Analysis path must be absolute.");
-    const QJsonObject object{{"analysis",project.analysisPath.isEmpty()?QString():QDir(QFileInfo(projectPath).absolutePath()).relativeFilePath(project.analysisPath)},{"format", "splatlight"}, {"version", Version}, {"colorModel", ColorModel},
+    if(project.selections.size()>MaxNodes)fail("Too many saved selections.");
+    QJsonArray selections;QSet<QString> seen;
+    for(auto &s:project.selections){bool found=false;for(auto &n:project.document.nodes)if(n.selection&&selectionQueryKey(*n.selection)==s.queryKey)found=true;
+        if(!found||seen.contains(s.queryKey))fail("Stale or duplicate saved selection.");seen.insert(s.queryKey);selections.append(s.json());}
+    const QJsonObject object{{"selections",selections},{"analysis",project.analysisPath.isEmpty()?QString():QDir(QFileInfo(projectPath).absolutePath()).relativeFilePath(project.analysisPath)},{"format", "splatlight"}, {"version", Version}, {"colorModel", ColorModel},
         {"asset", QDir(QFileInfo(projectPath).absolutePath()).relativeFilePath(project.assetPath)},
         {"document", project.document.json()}, {"camera", project.camera.json()},
         {"preview",QJsonObject{{"maxProjectedSigma",project.maxSigma}}}};

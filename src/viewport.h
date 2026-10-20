@@ -24,7 +24,14 @@ public:
     sl::Document *document=nullptr;
     bool windowEditingEnabled=true;
     int selectionTool=-1; // -1 navigate, 0 replace, 1 add, 2 subtract
-    std::function<void(quint32,int)> selectionPicked;
+    std::function<void()> selectionStrokeStarted;
+    std::function<void(const std::vector<quint32> &,int,const QJsonObject &)> selectionStrokeFinished;
+    void cancelSelectionStroke();
+    quint64 selectionGesture=0;
+    bool showSelectionStrokes=true;
+    bool drawingSelection=false,selectionInputPending=false;
+    int strokeMode=1;
+    QPolygonF strokePath;
     std::shared_ptr<sl::Scene> scene;
     sl::Camera camera;
     float maxSigma=.06f;
@@ -59,6 +66,11 @@ protected:
     void mouseReleaseEvent(QMouseEvent *) override;
     void wheelEvent(QWheelEvent *) override;
 private:
+    void sampleSelection(QPointF point);
+    int strokeNode=-1;
+    QString strokeNodeId;
+    QJsonObject strokeCamera;
+    float strokeTime=0;
     void sortVisible(std::span<const uint32_t> candidates);
     void uploadScene(QRhiCommandBuffer *);
     void bindScene();
