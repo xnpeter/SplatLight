@@ -162,3 +162,7 @@ build/app/SplatLight.app/Contents/MacOS/SplatLight \
 “素材分析”是可折叠的首次准备工具，导入的是特征数据，不是用户选区。原型仍需 CUDA 环境或预生成分析；本次没有实现 Mac 本地自动训练或 Resolve 所有的跟踪／形态学修整控件。
 
 重新启动独立原生渲染进程，以动态工程中的选区（分析路径故意指向不存在的文件）与重新加载分析计算的选区对比：12 个时间点、1920×1080 RGB 图像的最大像素差均为 0。报告：`artifacts/magic-mask/restore-dynamic/comparison.json`。更新后的本机示例工程已包含选区权重（静态约 28 KB、动态约 189 KB，大小依选区复杂度变化）。
+
+### 优化布局的严格分析转接
+
+普通启动器打开的是 `_opt.ply`，与示例分析的原始 PLY 顺序／数量不同，不能直接复用原分析。`tools/magic_mask/rebind_layout.py` 支持完整顶点记录逐字节相同的子集／排列，拒绝修改过的顶点和歧义重复记录；输出新身份与目标文件 SHA-256，记录来源。不是最近邻或位置近似匹配。本机已为 `cook_spinach_web_sh0_2m_opt.ply` 生成同名 `.ply.slfeatures` 并在当前用户窗口导入。通用的自动分析／缓存发现流程仍未实现。

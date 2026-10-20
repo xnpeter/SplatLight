@@ -9,3 +9,6 @@
 # Python offline-analysis caches
 __pycache__/
 *.py[cod]
+
+# Generated per-asset selection analysis
+*.slfeatures
